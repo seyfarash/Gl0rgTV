@@ -1,23 +1,35 @@
 package tv.gl0rg.kick.ui
 
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import tv.gl0rg.kick.kick.KickChannel
 
 @Composable
@@ -39,91 +51,125 @@ fun SearchScreen(
             TvNavAction("Search", selected = true) {}
         )
     ) {
-        Column {
+        S0undLikeCanvas {
             ScreenTitle(
                 title = "Search",
-                subtitle = "Enter a Kick channel name or paste a Kick channel URL."
+                subtitle = "Find a Kick channel by name, or paste a channel URL."
             )
-            Spacer(Modifier.height(30.dp))
-            OutlinedTextField(
-                value = query.value,
-                onValueChange = { query.value = it },
-                singleLine = true,
-                label = { Text("Channel") },
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = Gl0rgText,
-                    unfocusedTextColor = Gl0rgText,
-                    focusedBorderColor = KickGreen,
-                    unfocusedBorderColor = Color(0xFF3B453C),
-                    focusedLabelColor = KickGreen,
-                    unfocusedLabelColor = Gl0rgMuted,
-                    cursorColor = KickGreen
-                ),
-                modifier = Modifier
-                    .fillMaxWidth(0.72f)
-                    .height(64.dp)
-                    .border(1.dp, Color(0xFF263027), RoundedCornerShape(6.dp))
-            )
-            Spacer(Modifier.height(20.dp))
-            TvButton(
-                label = "Search",
-                onClick = { onSearch(query.value) },
-                enabled = query.value.isNotBlank()
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                OutlinedTextField(
+                    value = query.value,
+                    onValueChange = { query.value = it },
+                    singleLine = true,
+                    placeholder = { Text("Channel name or URL", color = Gl0rgMuted) },
+                    shape = RoundedCornerShape(26.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = Gl0rgText,
+                        unfocusedTextColor = Gl0rgText,
+                        focusedBorderColor = KickGreen,
+                        unfocusedBorderColor = Color(0x1FFFFFFF),
+                        focusedContainerColor = Color(0x14FFFFFF),
+                        unfocusedContainerColor = Color(0x14FFFFFF),
+                        cursorColor = KickGreen
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth(0.56f)
+                        .height(60.dp)
+                )
+                TvButton(
+                    label = "Search",
+                    onClick = { onSearch(query.value) },
+                    enabled = query.value.isNotBlank()
+                )
+            }
             if (history.isNotEmpty()) {
-                Spacer(Modifier.height(18.dp))
-                Text("History", color = Gl0rgText)
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    history.take(4).forEach { previous ->
-                        TvButton(
-                            label = previous,
-                            onClick = {
-                                query.value = previous
-                                onSearch(previous)
-                            },
-                            modifier = Modifier.width(160.dp)
-                        )
+                Column {
+                    SectionHeader("Recent")
+                    Spacer(Modifier.height(14.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        history.take(4).forEach { previous ->
+                            TvButton(
+                                label = previous,
+                                onClick = {
+                                    query.value = previous
+                                    onSearch(previous)
+                                }
+                            )
+                        }
+                        TvButton("Clear", onClick = onClearHistory)
                     }
-                    TvButton("Clear", onClick = onClearHistory, modifier = Modifier.width(120.dp))
                 }
             }
-            Spacer(Modifier.height(18.dp))
             StatusText(statusMessage)
-            Spacer(Modifier.height(26.dp))
-            SearchResultList(
-                title = "Results",
-                channels = results,
-                emptyText = "No results yet.",
-                onOpenChannel = onOpenChannel
-            )
+            Column {
+                SectionHeader("Results")
+                Spacer(Modifier.height(14.dp))
+                if (results.isEmpty()) {
+                    Text("No results yet.", color = Gl0rgMuted, fontSize = 14.sp)
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        results.take(8).forEach { channel ->
+                            SearchResultRow(channel = channel, onClick = { onOpenChannel(channel.slug) })
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun SearchResultList(
-    title: String,
-    channels: List<KickChannel>,
-    emptyText: String,
-    onOpenChannel: (String) -> Unit
+private fun SearchResultRow(
+    channel: KickChannel,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    Column {
-        Text(text = title, color = Gl0rgText)
-        Spacer(Modifier.height(12.dp))
-        if (channels.isEmpty()) {
-            Text(text = emptyText, color = Gl0rgMuted)
-        } else {
-            channels.take(8).forEach { channel ->
-                TvButton(
-                    label = "${channel.safeDisplayName}  /${channel.slug}${if (channel.stream != null) "  LIVE" else ""}",
-                    onClick = { onOpenChannel(channel.slug) },
-                    modifier = Modifier
-                        .fillMaxWidth(0.78f)
-                        .height(58.dp)
-                )
-                Spacer(Modifier.height(10.dp))
+    var focused by remember { mutableStateOf(false) }
+    val backdrop = LocalBackdrop.current
+    val shape = RoundedCornerShape(18.dp)
+    Row(
+        modifier = modifier
+            .fillMaxWidth(0.72f)
+            .clip(shape)
+            .background(if (focused) Color(0x22FFFFFF) else Color(0x14FFFFFF))
+            .border(
+                width = if (focused) 2.dp else 1.dp,
+                color = if (focused) KickGreen else Color(0x1FFFFFFF),
+                shape = shape
+            )
+            .onFocusChanged {
+                focused = it.isFocused
+                if (it.isFocused && !channel.avatarUrl.isNullOrBlank()) backdrop?.url = channel.avatarUrl
             }
+            .focusable()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        AvatarCircle(url = channel.avatarUrl, name = channel.safeDisplayName, size = 46.dp)
+        Spacer(Modifier.width(16.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = channel.safeDisplayName,
+                color = if (focused) KickGreen else Gl0rgText,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "kick.com/${channel.slug}",
+                color = Gl0rgMuted,
+                fontSize = 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (channel.stream != null) {
+            LiveBadge()
         }
     }
 }

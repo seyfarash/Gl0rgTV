@@ -63,7 +63,24 @@ fun HomeScreen(
         )
     ) {
         S0undLikeCanvas(scrollState = scrollState) {
-            // Live Now — large S0undTV-style preview tiles.
+            // Time-aware greeting header.
+            val greeting = remember {
+                when (java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)) {
+                    in 5..11 -> "Good morning"
+                    in 12..16 -> "Good afternoon"
+                    in 17..22 -> "Good evening"
+                    else -> "Late night session"
+                }
+            }
+            ScreenTitle(
+                title = greeting,
+                subtitle = if (liveFollowed.isNotEmpty()) {
+                    "${liveFollowed.size} of your channels are live right now"
+                } else {
+                    "Here's what's happening on Kick"
+                }
+            )
+            // Followed live — large preview tiles with ambient backdrop on focus.
             Column {
                 SectionHeader("Followed — Live")
                 Spacer(Modifier.height(14.dp))

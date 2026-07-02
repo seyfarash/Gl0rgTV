@@ -20,7 +20,12 @@ class StreamResolverTest {
 
         val result = StreamResolver.resolve(stream)
 
-        assertEquals(PlaybackRoute.Native("https://video.example/live.m3u8"), result)
+        assertTrue(result is PlaybackRoute.Native)
+        result as PlaybackRoute.Native
+        assertEquals("https://video.example/live.m3u8", result.hlsUrl)
+        assertEquals(true, result.isLive)
+        assertEquals("gl0rg", result.title)
+        assertEquals("10 viewers", result.subtitle)
     }
 
     @Test
@@ -28,16 +33,19 @@ class StreamResolverTest {
         val stream = KickStream(
             slug = "gl0rg",
             title = "Live",
-            category = null,
+            category = "IRL",
             thumbnailUrl = null,
-            viewerCount = 10,
+            viewerCount = null,
             isMature = false,
             hlsUrl = "https://video.example/live.m3u8?token=abc"
         )
 
         val result = StreamResolver.resolve(stream)
 
-        assertEquals(PlaybackRoute.Native("https://video.example/live.m3u8?token=abc"), result)
+        assertTrue(result is PlaybackRoute.Native)
+        result as PlaybackRoute.Native
+        assertEquals("https://video.example/live.m3u8?token=abc", result.hlsUrl)
+        assertEquals("IRL", result.subtitle)
     }
 
     @Test

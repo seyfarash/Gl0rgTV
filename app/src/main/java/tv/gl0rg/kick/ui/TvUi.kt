@@ -1,10 +1,11 @@
 package tv.gl0rg.kick.ui
 
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -15,7 +16,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -40,10 +41,6 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -58,28 +55,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -88,8 +78,8 @@ import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsMediaSource
-import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import tv.gl0rg.kick.kick.KickChannel
 import tv.gl0rg.kick.kick.KickStream
 
@@ -101,12 +91,16 @@ internal val Gl0rgPanel: Color @Composable @ReadOnlyComposable get() = LocalGl0r
 internal val Gl0rgPanelSoft: Color @Composable @ReadOnlyComposable get() = LocalGl0rgColors.current.surfaceAlt
 internal val Gl0rgText: Color @Composable @ReadOnlyComposable get() = LocalGl0rgColors.current.text
 internal val Gl0rgMuted: Color @Composable @ReadOnlyComposable get() = LocalGl0rgColors.current.muted
-// Extra tokens used by redesigned components.
 internal val Gl0rgSurfaceFocus: Color @Composable @ReadOnlyComposable get() = LocalGl0rgColors.current.surfaceFocus
 internal val Gl0rgAccentText: Color @Composable @ReadOnlyComposable get() = LocalGl0rgColors.current.accentText
 internal val Gl0rgSecondary: Color @Composable @ReadOnlyComposable get() = LocalGl0rgColors.current.secondary
 internal val Gl0rgLive: Color @Composable @ReadOnlyComposable get() = LocalGl0rgColors.current.live
 internal val Gl0rgOutline: Color @Composable @ReadOnlyComposable get() = LocalGl0rgColors.current.outline
+
+// Glass surfaces used across the modern look.
+private val Glass = Color(0x14FFFFFF)
+private val GlassBright = Color(0x22FFFFFF)
+private val Hairline = Color(0x1FFFFFFF)
 
 /** Compact viewer count, e.g. 950, 12.3K, 1.2M. */
 fun formatViewers(count: Int): String = when {
@@ -121,21 +115,15 @@ data class TvNavAction(
     val onClick: () -> Unit
 )
 
-private val LocalOpenTvMenu = staticCompositionLocalOf<(() -> Unit)?> { null }
+/**
+ * Screen-wide ambient backdrop: cards publish their artwork here on focus and
+ * [TvShell] paints it blurred behind the whole UI, crossfading as focus moves.
+ */
+class BackdropState {
+    var url by mutableStateOf<String?>(null)
+}
 
-private fun Modifier.openTvMenuOnKey(openMenu: (() -> Unit)?): Modifier =
-    if (openMenu == null) {
-        this
-    } else {
-        onPreviewKeyEvent { event ->
-            if (event.type == KeyEventType.KeyDown && (event.key == Key.DirectionLeft || event.key == Key.Menu)) {
-                openMenu()
-                true
-            } else {
-                false
-            }
-        }
-    }
+val LocalBackdrop = staticCompositionLocalOf<BackdropState?> { null }
 
 @Composable
 fun TvShell(
@@ -145,21 +133,62 @@ fun TvShell(
     content: @Composable () -> Unit
 ) {
     val contentFocus = remember { FocusRequester() }
-    Row(
-        modifier = modifier
-            .fillMaxSize()
-            .background(Gl0rgBackground)
-    ) {
-        NavRail(navActions = navActions, onSearch = onSearch)
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxHeight()
-                .padding(start = 40.dp, top = 36.dp, end = 40.dp)
-                .focusRequester(contentFocus)
-                .focusGroup()
-        ) {
-            content()
+    val backdrop = remember { BackdropState() }
+    val background = Gl0rgBackground
+
+    CompositionLocalProvider(LocalBackdrop provides backdrop) {
+        Box(modifier = modifier.fillMaxSize().background(background)) {
+            // Ambient artwork: blurred, dimmed, crossfaded. Falls back to a soft
+            // radial glow so the app never feels flat even with no artwork.
+            Crossfade(targetState = backdrop.url, label = "ambientBackdrop") { url ->
+                if (url != null) {
+                    AsyncImage(
+                        model = ImageRequest.Builder(LocalContext.current)
+                            .data(url).crossfade(500).build(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .blur(70.dp)
+                    )
+                }
+            }
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                background.copy(alpha = 0.62f),
+                                background.copy(alpha = 0.87f),
+                                background
+                            )
+                        )
+                    )
+            )
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(background.copy(alpha = 0.9f), Color.Transparent, Color.Transparent)
+                        )
+                    )
+            )
+
+            Row(Modifier.fillMaxSize()) {
+                NavRail(navActions = navActions, onSearch = onSearch)
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .padding(start = 44.dp, top = 40.dp, end = 48.dp)
+                        .focusRequester(contentFocus)
+                        .focusGroup()
+                ) {
+                    content()
+                }
+            }
         }
     }
     // Send initial focus into the content, not the rail, so returning from a
@@ -176,36 +205,33 @@ private fun NavRail(
     modifier: Modifier = Modifier
 ) {
     var expanded by remember { mutableStateOf(false) }
-    val width by animateDpAsState(if (expanded) 252.dp else 98.dp, label = "railWidth")
+    val width by animateDpAsState(
+        targetValue = if (expanded) 248.dp else 92.dp,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "railWidth"
+    )
     Column(
         modifier = modifier
             .fillMaxHeight()
             .width(width)
-            .background(Gl0rgPanel)
+            .padding(start = 16.dp, top = 24.dp, bottom = 24.dp)
+            .clip(RoundedCornerShape(26.dp))
+            .background(Glass)
+            .border(1.dp, Hairline, RoundedCornerShape(26.dp))
             .onFocusChanged { expanded = it.hasFocus }
             .focusGroup()
-            .padding(horizontal = 18.dp, vertical = 32.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+            .padding(horizontal = 12.dp, vertical = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Gl0rgWordmark(compact = !expanded)
-        Spacer(Modifier.height(28.dp))
+        Box(Modifier.padding(start = 6.dp)) {
+            Gl0rgWordmark(compact = !expanded)
+        }
+        Spacer(Modifier.height(24.dp))
         if (onSearch != null) {
-            RailItem(
-                label = "Search",
-                icon = Icons.Filled.Search,
-                selected = false,
-                expanded = expanded,
-                onClick = onSearch
-            )
+            RailItem("Search", Icons.Filled.Search, selected = false, expanded = expanded, onClick = onSearch)
         }
         navActions.forEach { action ->
-            RailItem(
-                label = action.label,
-                icon = iconForLabel(action.label),
-                selected = action.selected,
-                expanded = expanded,
-                onClick = action.onClick
-            )
+            RailItem(action.label, iconForLabel(action.label), action.selected, expanded, action.onClick)
         }
         Spacer(Modifier.weight(1f))
         if (expanded) {
@@ -213,13 +239,14 @@ private fun NavRail(
                 text = "Unofficial Kick viewer",
                 color = Gl0rgMuted,
                 fontSize = 12.sp,
-                maxLines = 2
+                maxLines = 2,
+                modifier = Modifier.padding(start = 6.dp)
             )
         }
     }
 }
 
-private fun iconForLabel(label: String): androidx.compose.ui.graphics.vector.ImageVector = when {
+private fun iconForLabel(label: String): ImageVector = when {
     label.equals("Home", ignoreCase = true) -> Icons.Filled.Home
     label.startsWith("Followed", ignoreCase = true) ||
         label.startsWith("Favorite", ignoreCase = true) -> Icons.Filled.Favorite
@@ -236,7 +263,7 @@ private fun iconForLabel(label: String): androidx.compose.ui.graphics.vector.Ima
 @Composable
 private fun RailItem(
     label: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     selected: Boolean,
     expanded: Boolean,
     onClick: () -> Unit,
@@ -245,7 +272,11 @@ private fun RailItem(
     var focused by remember { mutableStateOf(false) }
     val active = focused || selected
     val background by animateColorAsState(
-        if (focused) KickGreen else Color.Transparent,
+        when {
+            focused -> KickGreen
+            selected -> GlassBright
+            else -> Color.Transparent
+        },
         label = "railItemBackground"
     )
     val foreground by animateColorAsState(
@@ -259,77 +290,30 @@ private fun RailItem(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(54.dp)
-            .background(background, RoundedCornerShape(14.dp))
+            .height(52.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(background)
             .onFocusChanged { focused = it.isFocused }
             .focusable()
             .clickable(onClick = onClick)
-            .padding(horizontal = 15.dp),
+            .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (selected && !focused) {
-            Box(
-                Modifier
-                    .width(4.dp)
-                    .height(26.dp)
-                    .background(KickGreen, RoundedCornerShape(2.dp))
-            )
-            Spacer(Modifier.width(9.dp))
-        }
         Icon(
             imageVector = icon,
             contentDescription = label,
             tint = foreground,
-            modifier = Modifier.size(28.dp)
+            modifier = Modifier.size(26.dp)
         )
         if (expanded) {
             Spacer(Modifier.width(16.dp))
             Text(
                 text = label,
                 color = foreground,
-                fontSize = 18.sp,
-                fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                fontSize = 17.sp,
+                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-@Composable
-fun SearchIconButton(
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    var focused by remember { mutableStateOf(false) }
-    val openMenu = LocalOpenTvMenu.current
-    val scale by animateFloatAsState(if (focused) 1.12f else 1f, label = "searchIconScale")
-    Box(
-        modifier = modifier
-            .width(72.dp)
-            .height(72.dp)
-            .scale(scale)
-            .background(if (focused) KickGreen else Color(0xFFE90073), RoundedCornerShape(36.dp))
-            .border(2.dp, if (focused) Color.White else Color.Transparent, RoundedCornerShape(36.dp))
-            .onFocusChanged { focused = it.isFocused }
-            .focusable()
-            .openTvMenuOnKey(openMenu)
-            .clickable(onClick = onClick)
-    ) {
-        Canvas(Modifier.fillMaxSize()) {
-            val stroke = Stroke(width = 6f, cap = StrokeCap.Round)
-            drawCircle(
-                color = Color.White,
-                radius = size.minDimension * 0.19f,
-                center = Offset(size.width * 0.45f, size.height * 0.42f),
-                style = stroke
-            )
-            drawLine(
-                color = Color.White,
-                start = Offset(size.width * 0.58f, size.height * 0.58f),
-                end = Offset(size.width * 0.72f, size.height * 0.72f),
-                strokeWidth = 6f,
-                cap = StrokeCap.Round
             )
         }
     }
@@ -340,22 +324,23 @@ fun Gl0rgWordmark(modifier: Modifier = Modifier, compact: Boolean = false) {
     Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
         Box(
             modifier = Modifier
-                .size(if (compact) 56.dp else 46.dp)
-                .background(KickGreen, RoundedCornerShape(14.dp)),
+                .size(44.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(KickGreen),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = "G0",
                 color = Gl0rgAccentText,
-                fontSize = if (compact) 22.sp else 19.sp,
+                fontSize = 18.sp,
                 fontWeight = FontWeight.Black
             )
         }
         if (!compact) {
             Spacer(Modifier.width(12.dp))
             Row {
-                Text("Gl0rg", color = Gl0rgText, fontSize = 26.sp, fontWeight = FontWeight.Black)
-                Text("TV", color = KickGreen, fontSize = 26.sp, fontWeight = FontWeight.Black)
+                Text("Gl0rg", color = Gl0rgText, fontSize = 22.sp, fontWeight = FontWeight.Black)
+                Text("TV", color = KickGreen, fontSize = 22.sp, fontWeight = FontWeight.Black)
             }
         }
     }
@@ -370,42 +355,51 @@ fun TvButton(
     enabled: Boolean = true
 ) {
     var focused by remember { mutableStateOf(false) }
-    val openMenu = LocalOpenTvMenu.current
     val active = focused || selected
-    val scale by animateFloatAsState(if (focused) 1.025f else 1f, label = "tvButtonScale")
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.06f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "tvButtonScale"
+    )
     val background by animateColorAsState(
         when {
-            !enabled -> Color(0xFF202620)
-            active -> KickGreen
-            else -> Gl0rgPanelSoft
+            !enabled -> Glass
+            focused -> KickGreen
+            selected -> GlassBright
+            else -> Glass
         },
         label = "tvButtonBackground"
     )
-    val content by animateColorAsState(
-        if (active && enabled) Gl0rgBackground else Gl0rgText,
-        label = "tvButtonContent"
-    )
-
-    Button(
-        onClick = onClick,
-        enabled = enabled,
-        shape = RoundedCornerShape(6.dp),
-        border = if (focused) BorderStroke(3.dp, Color.White) else BorderStroke(1.dp, Color(0xFF263127)),
-        colors = ButtonDefaults.buttonColors(
-            containerColor = background,
-            contentColor = content,
-            disabledContainerColor = background,
-            disabledContentColor = Gl0rgMuted
-        ),
+    val accent = KickGreen
+    Box(
         modifier = modifier
-            .height(54.dp)
             .scale(scale)
+            .height(52.dp)
+            .then(
+                if (focused) Modifier.shadow(
+                    elevation = 18.dp,
+                    shape = RoundedCornerShape(26.dp),
+                    ambientColor = accent,
+                    spotColor = accent
+                ) else Modifier
+            )
+            .clip(RoundedCornerShape(26.dp))
+            .background(background)
+            .border(1.dp, if (active) Color.Transparent else Hairline, RoundedCornerShape(26.dp))
             .onFocusChanged { focused = it.isFocused }
-            .openTvMenuOnKey(openMenu)
+            .focusable(enabled)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 26.dp),
+        contentAlignment = Alignment.Center
     ) {
         Text(
             text = label,
-            fontSize = 17.sp,
+            color = when {
+                !enabled -> Gl0rgMuted
+                focused -> Gl0rgAccentText
+                else -> Gl0rgText
+            },
+            fontSize = 16.sp,
             fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -414,13 +408,24 @@ fun TvButton(
 }
 
 @Composable
+fun CategoryChip(
+    label: String,
+    onClick: () -> Unit,
+    selected: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    TvButton(label = label, onClick = onClick, selected = selected, modifier = modifier)
+}
+
+@Composable
 fun ScreenTitle(title: String, subtitle: String? = null, modifier: Modifier = Modifier) {
     Column(modifier = modifier) {
         Text(
             text = title,
             color = Gl0rgText,
-            fontSize = 28.sp,
-            fontWeight = FontWeight.Black
+            fontSize = 38.sp,
+            fontWeight = FontWeight.Black,
+            letterSpacing = (-0.5).sp
         )
         if (subtitle != null) {
             Text(
@@ -434,6 +439,18 @@ fun ScreenTitle(title: String, subtitle: String? = null, modifier: Modifier = Mo
 }
 
 @Composable
+fun SectionHeader(title: String, modifier: Modifier = Modifier) {
+    Text(
+        text = title,
+        color = Gl0rgText,
+        fontSize = 24.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = (-0.3).sp,
+        modifier = modifier
+    )
+}
+
+@Composable
 fun InfoTile(
     title: String,
     body: String,
@@ -441,9 +458,10 @@ fun InfoTile(
 ) {
     Column(
         modifier = modifier
-            .background(Gl0rgPanelSoft, RoundedCornerShape(8.dp))
-            .border(1.dp, Color(0xFF263127), RoundedCornerShape(8.dp))
-            .padding(18.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(Glass)
+            .border(1.dp, Hairline, RoundedCornerShape(18.dp))
+            .padding(20.dp)
     ) {
         Text(
             text = title,
@@ -475,84 +493,168 @@ fun StatusText(text: String?, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun ChannelRow(
-    title: String,
-    channels: List<KickChannel>,
-    emptyText: String,
-    onOpenChannel: (String) -> Unit,
-    onOpenStream: (KickStream) -> Unit = {},
-    modifier: Modifier = Modifier
-) {
-    Column(modifier = modifier) {
-        SectionHeader(title = title)
-        Spacer(Modifier.height(14.dp))
-        if (channels.isEmpty()) {
-            Text(text = emptyText, color = Gl0rgMuted, fontSize = 14.sp)
-        } else {
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(18.dp)
-            ) {
-                channels.take(12).forEach { channel ->
-                    PreviewCard(
-                        title = channel.safeDisplayName,
-                        subtitle = channel.stream?.category ?: channel.slug,
-                        imageUrl = channel.stream?.thumbnailUrl ?: channel.avatarUrl,
-                        previewHlsUrl = channel.stream?.hlsUrl,
-                        live = channel.stream != null,
-                        viewers = channel.stream?.viewerCount?.let { formatViewers(it) },
-                        onClick = {
-                            val stream = channel.stream
-                            if (stream != null) onOpenStream(stream) else onOpenChannel(channel.slug)
-                        }
-                    )
-                }
-            }
-        }
+fun LiveBadge(modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(Gl0rgLive)
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier
+                .size(7.dp)
+                .clip(CircleShape)
+                .background(Color.White)
+        )
+        Spacer(Modifier.width(6.dp))
+        Text("LIVE", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Black)
     }
 }
 
 @Composable
-fun StreamRow(
-    title: String,
-    streams: List<KickStream>,
-    emptyText: String,
-    onOpenChannel: (String) -> Unit,
-    onOpenStream: (KickStream) -> Unit = {},
+fun CountPill(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text = text,
+        color = Color.White,
+        fontSize = 12.sp,
+        fontWeight = FontWeight.Bold,
+        modifier = modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(Color(0x99000000))
+            .padding(horizontal = 8.dp, vertical = 3.dp)
+    )
+}
+
+@Composable
+private fun CardArt(
+    imageUrl: String?,
+    previewHlsUrl: String?,
+    focused: Boolean,
+    name: String,
     modifier: Modifier = Modifier
 ) {
-    Column(modifier = modifier) {
-        SectionHeader(title = title)
-        Spacer(Modifier.height(14.dp))
-        if (streams.isEmpty()) {
-            Text(text = emptyText, color = Gl0rgMuted, fontSize = 14.sp)
+    Box(modifier) {
+        // Thumbnail (or branded placeholder) is the always-present base layer...
+        if (!imageUrl.isNullOrBlank()) {
+            AsyncImage(
+                model = ImageRequest.Builder(LocalContext.current)
+                    .data(imageUrl).crossfade(250).build(),
+                contentDescription = name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
         } else {
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(18.dp)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Brush.linearGradient(listOf(Gl0rgPanel, Gl0rgSurfaceFocus))),
+                contentAlignment = Alignment.Center
             ) {
-                streams.take(12).forEach { stream ->
-                    PreviewCard(
-                        title = stream.slug,
-                        subtitle = stream.category ?: "Live now",
-                        imageUrl = stream.thumbnailUrl,
-                        previewHlsUrl = stream.hlsUrl,
-                        live = true,
-                        viewers = stream.viewerCount?.let { formatViewers(it) },
-                        onClick = {
-                            if (!stream.hlsUrl.isNullOrBlank()) onOpenStream(stream) else onOpenChannel(stream.slug)
-                        }
-                    )
-                }
+                Text(
+                    text = name.take(1).uppercase(),
+                    color = KickGreen,
+                    fontSize = 56.sp,
+                    fontWeight = FontWeight.Black
+                )
             }
+        }
+        // ...with live video composited on top when focused.
+        if (focused && !previewHlsUrl.isNullOrBlank()) {
+            FocusedLivePreview(hlsUrl = previewHlsUrl, modifier = Modifier.fillMaxSize())
+        }
+        // Bottom scrim for legibility.
+        Box(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(56.dp)
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xB3000000))))
+        )
+    }
+}
+
+@Composable
+fun PreviewCard(
+    title: String,
+    subtitle: String,
+    imageUrl: String?,
+    previewHlsUrl: String? = null,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    live: Boolean = false,
+    viewers: String? = null
+) {
+    var focused by remember { mutableStateOf(false) }
+    val backdrop = LocalBackdrop.current
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.07f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "previewCardScale"
+    )
+    val accent = KickGreen
+    val shape = RoundedCornerShape(16.dp)
+    Column(
+        modifier = modifier
+            .width(236.dp)
+            .scale(scale)
+            .onFocusChanged {
+                focused = it.isFocused
+                if (it.isFocused && !imageUrl.isNullOrBlank()) backdrop?.url = imageUrl
+            }
+            .focusable()
+            .clickable(onClick = onClick)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .then(
+                    if (focused) Modifier.shadow(
+                        elevation = 22.dp,
+                        shape = shape,
+                        ambientColor = accent,
+                        spotColor = accent
+                    ) else Modifier
+                )
+                .clip(shape)
+                .border(
+                    width = if (focused) 2.dp else 1.dp,
+                    color = if (focused) accent else Hairline,
+                    shape = shape
+                )
+        ) {
+            CardArt(imageUrl, previewHlsUrl, focused, title, Modifier.fillMaxSize())
+            if (live) {
+                LiveBadge(modifier = Modifier.align(Alignment.TopStart).padding(10.dp))
+            }
+            if (!viewers.isNullOrBlank()) {
+                CountPill(text = viewers, modifier = Modifier.align(Alignment.TopEnd).padding(10.dp))
+            }
+        }
+        Column(Modifier.padding(horizontal = 4.dp, vertical = 10.dp)) {
+            Text(
+                text = title,
+                color = Gl0rgText,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitle,
+                color = if (focused) accent else Gl0rgMuted,
+                fontSize = 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
 
 /**
- * Large S0undTV-style live tile: 16:9 art (thumbnail, live video on focus) with
- * a LIVE badge and viewer count, plus a colored info bar (avatar + name + title)
- * that turns accent when focused.
+ * Large hero-row tile: 16:9 art (live video on focus) with LIVE badge and viewer
+ * count, plus avatar + name + title beneath.
  */
 @Composable
 fun BigPreviewCard(
@@ -566,13 +668,22 @@ fun BigPreviewCard(
     modifier: Modifier = Modifier
 ) {
     var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(if (focused) 1.03f else 1f, label = "bigCardScale")
-    val topShape = RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp)
+    val backdrop = LocalBackdrop.current
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.04f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "bigCardScale"
+    )
+    val accent = KickGreen
+    val shape = RoundedCornerShape(20.dp)
     Column(
         modifier = modifier
-            .width(440.dp)
+            .width(460.dp)
             .scale(scale)
-            .onFocusChanged { focused = it.isFocused }
+            .onFocusChanged {
+                focused = it.isFocused
+                if (it.isFocused && !imageUrl.isNullOrBlank()) backdrop?.url = imageUrl
+            }
             .focusable()
             .clickable(onClick = onClick)
     ) {
@@ -580,47 +691,45 @@ fun BigPreviewCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
-                .clip(topShape)
-                .background(Gl0rgPanel)
+                .then(
+                    if (focused) Modifier.shadow(
+                        elevation = 28.dp,
+                        shape = shape,
+                        ambientColor = accent,
+                        spotColor = accent
+                    ) else Modifier
+                )
+                .clip(shape)
                 .border(
-                    width = if (focused) 3.dp else 1.dp,
-                    color = if (focused) KickGreen else Gl0rgOutline,
-                    shape = topShape
+                    width = if (focused) 2.dp else 1.dp,
+                    color = if (focused) accent else Hairline,
+                    shape = shape
                 )
         ) {
-            PreviewArt(imageUrl = imageUrl, hls = previewHlsUrl, focused = focused, name = name)
-            Box(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(60.dp)
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xE6000000))))
-            )
-            LiveBadge(modifier = Modifier.align(Alignment.TopStart).padding(12.dp))
+            CardArt(imageUrl, previewHlsUrl, focused, name, Modifier.fillMaxSize())
+            LiveBadge(modifier = Modifier.align(Alignment.TopStart).padding(14.dp))
             if (!viewers.isNullOrBlank()) {
                 Text(
                     text = "$viewers viewers",
                     color = Color.White,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
-                    modifier = Modifier.align(Alignment.BottomStart).padding(12.dp)
+                    modifier = Modifier.align(Alignment.BottomStart).padding(14.dp)
                 )
             }
         }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(bottomStart = 14.dp, bottomEnd = 14.dp))
-                .background(if (focused) KickGreen else Gl0rgPanelSoft)
-                .padding(12.dp),
+                .padding(horizontal = 4.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            AvatarCircle(url = avatarUrl, name = name, size = 42.dp)
-            Spacer(Modifier.width(12.dp))
+            AvatarCircle(url = avatarUrl, name = name, size = 44.dp)
+            Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Text(
                     text = name,
-                    color = if (focused) Gl0rgAccentText else Gl0rgText,
+                    color = if (focused) accent else Gl0rgText,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Black,
                     maxLines = 1,
@@ -628,50 +737,13 @@ fun BigPreviewCard(
                 )
                 Text(
                     text = subtitle,
-                    color = if (focused) Gl0rgAccentText.copy(alpha = 0.85f) else Gl0rgMuted,
+                    color = Gl0rgMuted,
                     fontSize = 14.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun PreviewArt(imageUrl: String?, hls: String?, focused: Boolean, name: String) {
-    // Thumbnail (or placeholder) is the always-present base layer...
-    if (!imageUrl.isNullOrBlank()) {
-        AsyncImage(
-            model = imageUrl,
-            contentDescription = name,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize()
-        )
-    } else {
-        PlaceholderArt(name = name, modifier = Modifier.fillMaxSize())
-    }
-    // ...with the live video composited on top when focused.
-    if (focused && !hls.isNullOrBlank()) {
-        FocusedLivePreview(hlsUrl = hls, modifier = Modifier.fillMaxSize())
-    }
-}
-
-/** Never-black fallback art: a branded gradient with the channel initial. */
-@Composable
-private fun PlaceholderArt(name: String, modifier: Modifier = Modifier) {
-    Box(
-        modifier = modifier.background(
-            Brush.linearGradient(listOf(Gl0rgPanel, Gl0rgSurfaceFocus))
-        ),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = name.take(1).uppercase(),
-            color = KickGreen,
-            fontSize = 64.sp,
-            fontWeight = FontWeight.Black
-        )
     }
 }
 
@@ -712,12 +784,21 @@ fun AvatarCard(
     modifier: Modifier = Modifier
 ) {
     var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(if (focused) 1.08f else 1f, label = "avatarCardScale")
+    val backdrop = LocalBackdrop.current
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.1f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "avatarCardScale"
+    )
+    val accent = KickGreen
     Column(
         modifier = modifier
-            .width(140.dp)
+            .width(136.dp)
             .scale(scale)
-            .onFocusChanged { focused = it.isFocused }
+            .onFocusChanged {
+                focused = it.isFocused
+                if (it.isFocused && !avatarUrl.isNullOrBlank()) backdrop?.url = avatarUrl
+            }
             .focusable()
             .clickable(onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -725,15 +806,23 @@ fun AvatarCard(
         Box(contentAlignment = Alignment.BottomEnd) {
             Box(
                 modifier = Modifier
-                    .size(112.dp)
+                    .size(108.dp)
+                    .then(
+                        if (focused) Modifier.shadow(
+                            elevation = 20.dp,
+                            shape = CircleShape,
+                            ambientColor = accent,
+                            spotColor = accent
+                        ) else Modifier
+                    )
                     .clip(CircleShape)
                     .border(
-                        width = if (focused) 3.dp else 2.dp,
-                        color = if (focused) KickGreen else Gl0rgOutline,
+                        width = if (focused) 3.dp else 1.dp,
+                        color = if (focused) accent else Hairline,
                         shape = CircleShape
                     )
             ) {
-                AvatarCircle(url = avatarUrl, name = name, size = 112.dp)
+                AvatarCircle(url = avatarUrl, name = name, size = 108.dp)
             }
             if (live) {
                 Box(
@@ -756,7 +845,7 @@ fun AvatarCard(
         Spacer(Modifier.height(10.dp))
         Text(
             text = name,
-            color = if (focused) KickGreen else Gl0rgText,
+            color = if (focused) accent else Gl0rgText,
             fontSize = 14.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
@@ -766,69 +855,75 @@ fun AvatarCard(
 }
 
 @Composable
-fun FeaturedStreamCard(
-    stream: KickStream,
-    onClick: () -> Unit,
+fun ChannelRow(
+    title: String,
+    channels: List<KickChannel>,
+    emptyText: String,
+    onOpenChannel: (String) -> Unit,
+    onOpenStream: (KickStream) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(if (focused) 1.015f else 1f, label = "featuredCardScale")
-    Card(
-        modifier = modifier
-            .height(300.dp)
-            .scale(scale)
-            .onFocusChanged { focused = it.isFocused }
-            .focusable()
-            .clickable(onClick = onClick)
-            .border(
-                width = if (focused) 4.dp else 1.dp,
-                color = if (focused) Color.White else Color(0xFF202820),
-                shape = RoundedCornerShape(8.dp)
-            ),
-        shape = RoundedCornerShape(8.dp),
-        colors = CardDefaults.cardColors(containerColor = Gl0rgPanelSoft)
-    ) {
-        Box(Modifier.fillMaxSize()) {
-            if (!stream.thumbnailUrl.isNullOrBlank()) {
-                AsyncImage(
-                    model = stream.thumbnailUrl,
-                    contentDescription = stream.slug,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-            Box(
-                Modifier
-                    .align(Alignment.TopStart)
-                    .padding(16.dp)
-                    .background(Color(0xFFE1003C), RoundedCornerShape(4.dp))
-                    .padding(horizontal = 10.dp, vertical = 4.dp)
+    Column(modifier = modifier) {
+        SectionHeader(title = title)
+        Spacer(Modifier.height(16.dp))
+        if (channels.isEmpty()) {
+            Text(text = emptyText, color = Gl0rgMuted, fontSize = 14.sp)
+        } else {
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(20.dp)
             ) {
-                Text("LIVE", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Black)
+                channels.take(12).forEach { channel ->
+                    PreviewCard(
+                        title = channel.safeDisplayName,
+                        subtitle = channel.stream?.category ?: channel.slug,
+                        imageUrl = channel.stream?.thumbnailUrl ?: channel.avatarUrl,
+                        previewHlsUrl = channel.stream?.hlsUrl,
+                        live = channel.stream != null,
+                        viewers = channel.stream?.viewerCount?.let { formatViewers(it) },
+                        onClick = {
+                            val stream = channel.stream
+                            if (stream != null) onOpenStream(stream) else onOpenChannel(channel.slug)
+                        }
+                    )
+                }
             }
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .fillMaxWidth()
-                    .background(if (focused) KickGreen else Color(0xE6060807))
-                    .padding(18.dp)
+        }
+    }
+}
+
+@Composable
+fun StreamRow(
+    title: String,
+    streams: List<KickStream>,
+    emptyText: String,
+    onOpenChannel: (String) -> Unit,
+    onOpenStream: (KickStream) -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier) {
+        SectionHeader(title = title)
+        Spacer(Modifier.height(16.dp))
+        if (streams.isEmpty()) {
+            Text(text = emptyText, color = Gl0rgMuted, fontSize = 14.sp)
+        } else {
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(20.dp)
             ) {
-                Text(
-                    text = stream.slug,
-                    color = if (focused) Gl0rgBackground else Gl0rgText,
-                    fontSize = 28.sp,
-                    fontWeight = FontWeight.Black,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = listOfNotNull(stream.category, stream.viewerCount?.let { "$it viewers" }).joinToString(" | ")
-                        .ifBlank { "Kick live stream" },
-                    color = if (focused) Gl0rgBackground.copy(alpha = 0.82f) else Gl0rgMuted,
-                    fontSize = 16.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                streams.take(12).forEach { stream ->
+                    PreviewCard(
+                        title = stream.slug,
+                        subtitle = stream.category ?: "Live now",
+                        imageUrl = stream.thumbnailUrl,
+                        previewHlsUrl = stream.hlsUrl,
+                        live = true,
+                        viewers = stream.viewerCount?.let { formatViewers(it) },
+                        onClick = {
+                            if (!stream.hlsUrl.isNullOrBlank()) onOpenStream(stream) else onOpenChannel(stream.slug)
+                        }
+                    )
+                }
             }
         }
     }
@@ -843,296 +938,10 @@ fun S0undLikeCanvas(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(scrollState)
-            .padding(end = 28.dp, bottom = 42.dp),
-        verticalArrangement = Arrangement.spacedBy(26.dp),
+            .padding(end = 8.dp, bottom = 48.dp),
+        verticalArrangement = Arrangement.spacedBy(34.dp),
         content = content
     )
-}
-
-@Composable
-fun PreviewCard(
-    title: String,
-    subtitle: String,
-    imageUrl: String?,
-    previewHlsUrl: String? = null,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    live: Boolean = false,
-    viewers: String? = null
-) {
-    var focused by remember { mutableStateOf(false) }
-    val openMenu = LocalOpenTvMenu.current
-    val scale by animateFloatAsState(if (focused) 1.06f else 1f, label = "previewCardScale")
-    val accent = KickGreen
-    val cardShape = RoundedCornerShape(12.dp)
-    Column(
-        modifier = modifier
-            .width(232.dp)
-            .scale(scale)
-            .onFocusChanged { focused = it.isFocused }
-            .focusable()
-            .openTvMenuOnKey(openMenu)
-            .clickable(onClick = onClick)
-            .border(
-                width = if (focused) 3.dp else 1.dp,
-                color = if (focused) accent else Gl0rgOutline,
-                shape = cardShape
-            )
-            .background(if (focused) Gl0rgSurfaceFocus else Gl0rgPanelSoft, cardShape)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(16f / 9f)
-                .background(Gl0rgPanel, RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
-        ) {
-            if (!imageUrl.isNullOrBlank()) {
-                AsyncImage(
-                    model = imageUrl,
-                    contentDescription = title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                Text(
-                    text = title.take(1).uppercase(),
-                    color = accent,
-                    fontSize = 56.sp,
-                    fontWeight = FontWeight.Black,
-                    modifier = Modifier.align(Alignment.Center)
-                )
-            }
-            if (focused && !previewHlsUrl.isNullOrBlank()) {
-                FocusedLivePreview(
-                    hlsUrl = previewHlsUrl,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-            // Bottom scrim for legibility over thumbnails.
-            Box(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .background(
-                        Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000)))
-                    )
-            )
-            if (live) {
-                LiveBadge(modifier = Modifier.align(Alignment.TopStart).padding(10.dp))
-            }
-            if (!viewers.isNullOrBlank()) {
-                CountPill(text = viewers, modifier = Modifier.align(Alignment.TopEnd).padding(10.dp))
-            }
-        }
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-            Text(
-                text = title,
-                color = Gl0rgText,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = subtitle,
-                color = if (focused) accent else Gl0rgMuted,
-                fontSize = 13.sp,
-                fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Normal,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-@Composable
-fun LiveBadge(modifier: Modifier = Modifier) {
-    Row(
-        modifier = modifier
-            .background(Gl0rgLive, RoundedCornerShape(4.dp))
-            .padding(horizontal = 8.dp, vertical = 3.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            Modifier
-                .width(7.dp)
-                .height(7.dp)
-                .background(Color.White, RoundedCornerShape(4.dp))
-        )
-        Spacer(Modifier.width(6.dp))
-        Text("LIVE", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Black)
-    }
-}
-
-@Composable
-fun CountPill(text: String, modifier: Modifier = Modifier) {
-    Text(
-        text = text,
-        color = Color.White,
-        fontSize = 12.sp,
-        fontWeight = FontWeight.Bold,
-        modifier = modifier
-            .background(Color(0xB3000000), RoundedCornerShape(4.dp))
-            .padding(horizontal = 8.dp, vertical = 3.dp)
-    )
-}
-
-@Composable
-fun CategoryChip(
-    label: String,
-    onClick: () -> Unit,
-    selected: Boolean = false,
-    modifier: Modifier = Modifier
-) {
-    var focused by remember { mutableStateOf(false) }
-    val openMenu = LocalOpenTvMenu.current
-    val active = focused || selected
-    val scale by animateFloatAsState(if (focused) 1.05f else 1f, label = "chipScale")
-    val background by animateColorAsState(
-        when {
-            focused -> KickGreen
-            selected -> Gl0rgSurfaceFocus
-            else -> Gl0rgPanelSoft
-        },
-        label = "chipBackground"
-    )
-    Box(
-        modifier = modifier
-            .scale(scale)
-            .height(48.dp)
-            .background(background, RoundedCornerShape(24.dp))
-            .border(
-                width = if (active) 2.dp else 1.dp,
-                color = if (focused) Color.White else if (selected) KickGreen else Gl0rgOutline,
-                shape = RoundedCornerShape(24.dp)
-            )
-            .onFocusChanged { focused = it.isFocused }
-            .focusable()
-            .openTvMenuOnKey(openMenu)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 22.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = label,
-            color = if (focused) Gl0rgAccentText else Gl0rgText,
-            fontSize = 16.sp,
-            fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-
-@Composable
-fun SectionHeader(title: String, modifier: Modifier = Modifier) {
-    Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            Modifier
-                .width(5.dp)
-                .height(22.dp)
-                .background(KickGreen, RoundedCornerShape(3.dp))
-        )
-        Spacer(Modifier.width(12.dp))
-        Text(
-            text = title,
-            color = Gl0rgText,
-            fontSize = 22.sp,
-            fontWeight = FontWeight.Black
-        )
-    }
-}
-
-@Composable
-fun HeroFeature(
-    stream: KickStream,
-    onWatch: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    var focused by remember { mutableStateOf(false) }
-    val openMenu = LocalOpenTvMenu.current
-    val heroShape = RoundedCornerShape(16.dp)
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(340.dp)
-            .onFocusChanged { focused = it.isFocused }
-            .focusable()
-            .openTvMenuOnKey(openMenu)
-            .clickable(onClick = onWatch)
-            .border(
-                width = if (focused) 3.dp else 1.dp,
-                color = if (focused) KickGreen else Gl0rgOutline,
-                shape = heroShape
-            )
-            .background(Gl0rgPanel, heroShape)
-    ) {
-        if (focused && !stream.hlsUrl.isNullOrBlank()) {
-            FocusedLivePreview(hlsUrl = stream.hlsUrl, modifier = Modifier.fillMaxSize())
-        } else if (!stream.thumbnailUrl.isNullOrBlank()) {
-            AsyncImage(
-                model = stream.thumbnailUrl,
-                contentDescription = stream.slug,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-        }
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(listOf(Color.Transparent, Color(0xF2000000)))
-                )
-        )
-        LiveBadge(modifier = Modifier.align(Alignment.TopStart).padding(20.dp))
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .fillMaxWidth()
-                .padding(28.dp)
-        ) {
-            Text(
-                text = "FEATURED",
-                color = KickGreen,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Black,
-                letterSpacing = 2.sp
-            )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = stream.slug,
-                color = Color.White,
-                fontSize = 34.sp,
-                fontWeight = FontWeight.Black,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = listOfNotNull(
-                    stream.category,
-                    stream.viewerCount?.let { "$it watching" }
-                ).joinToString("  •  ").ifBlank { "Kick live stream" },
-                color = Color.White.copy(alpha = 0.85f),
-                fontSize = 16.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(Modifier.height(16.dp))
-            Box(
-                Modifier
-                    .background(if (focused) KickGreen else Color.White, RoundedCornerShape(6.dp))
-                    .padding(horizontal = 26.dp, vertical = 10.dp)
-            ) {
-                Text(
-                    text = "▶  Watch",
-                    color = if (focused) Gl0rgAccentText else Color.Black,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Black
-                )
-            }
-        }
-    }
 }
 
 @Composable
