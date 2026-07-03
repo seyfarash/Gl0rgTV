@@ -141,6 +141,24 @@ class KickLiveDiagnosticTest {
                 probeThumb("browserUA", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
             }
 
+        // The app shows ENRICHED thumbnails — probe what the channel API's
+        // livestream.thumbnail actually points to, since that host replaced the
+        // list thumbs in v0.1.23 and cards went black on device.
+        (kick.getLiveStreams() as? KickResult.Success)?.value?.firstOrNull()?.let { s ->
+            val enriched = when (val c = kick.getChannel(s.slug)) {
+                is KickResult.Success -> c.value.stream
+                is KickResult.Failure -> null
+            }
+            out.appendLine("ENRICHED_THUMB channelApi=${enriched?.thumbnailUrl}")
+            enriched?.thumbnailUrl?.let { u ->
+                runCatching {
+                    client.newCall(Request.Builder().url(u).build()).execute().use { r ->
+                        out.appendLine("ENRICHED_THUMB GET -> HTTP ${r.code}, type=${r.header("Content-Type")}")
+                    }
+                }.onFailure { out.appendLine("ENRICHED_THUMB GET FAILED: $it") }
+            }
+        }
+
         out.appendLine("===== /KICK_DIAG =====")
         println(out)
     }

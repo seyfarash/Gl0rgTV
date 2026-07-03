@@ -14,7 +14,10 @@ object StreamEnrichment {
             base.copy(
                 title = live.title.ifBlank { base.title },
                 category = live.category ?: base.category,
-                thumbnailUrl = live.thumbnailUrl ?: base.thumbnailUrl,
+                // Keep the list API's thumbnail when it has one: those
+                // images.kick.com URLs are proven to load, while the channel
+                // API's thumbnail host has shown blank renders on device.
+                thumbnailUrl = base.thumbnailUrl ?: live.thumbnailUrl,
                 viewerCount = live.viewerCount ?: base.viewerCount,
                 hlsUrl = live.hlsUrl ?: base.hlsUrl
             )

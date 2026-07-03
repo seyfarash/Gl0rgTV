@@ -32,6 +32,18 @@ class StreamEnrichmentTest {
     }
 
     @Test
+    fun listThumbnailWinsWhenBothPresent() {
+        val merged = StreamEnrichment.merge(bare.copy(thumbnailUrl = "list-thumb"), tokened)
+        assertEquals("list-thumb", merged.thumbnailUrl)
+    }
+
+    @Test
+    fun channelThumbnailFillsWhenListLacksOne() {
+        val merged = StreamEnrichment.merge(bare, tokened)
+        assertEquals("thumb", merged.thumbnailUrl)
+    }
+
+    @Test
     fun keepsBaseWhenChannelHasNoLiveData() {
         assertEquals(bare, StreamEnrichment.merge(bare, null))
     }
