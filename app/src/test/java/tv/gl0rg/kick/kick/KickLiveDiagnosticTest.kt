@@ -122,6 +122,25 @@ class KickLiveDiagnosticTest {
             probe("kickHeaders", withKickHeaders = true)
         }
 
+        // Thumbnail CDN check: does it reject non-browser user agents (Coil's
+        // default okhttp UA) the way the playback CDN rejects bare URLs?
+        (kick.getLiveStreams() as? KickResult.Success)
+            ?.value?.firstOrNull { !it.thumbnailUrl.isNullOrBlank() }
+            ?.thumbnailUrl?.let { thumb ->
+                fun probeThumb(label: String, ua: String?) {
+                    runCatching {
+                        val b = Request.Builder().url(thumb)
+                        if (ua != null) b.header("User-Agent", ua)
+                        client.newCall(b.build()).execute().use { r ->
+                            out.appendLine("THUMB[$label] -> HTTP ${r.code}, type=${r.header("Content-Type")}, len=${r.body?.bytes()?.size}")
+                        }
+                    }.onFailure { out.appendLine("THUMB[$label] FAILED: $it") }
+                }
+                out.appendLine("THUMB url=$thumb")
+                probeThumb("defaultUA", null)
+                probeThumb("browserUA", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
+            }
+
         out.appendLine("===== /KICK_DIAG =====")
         println(out)
     }

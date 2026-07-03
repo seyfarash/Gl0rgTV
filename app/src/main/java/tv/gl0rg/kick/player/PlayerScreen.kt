@@ -9,6 +9,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -171,6 +172,14 @@ private fun NativePlayer(hlsUrl: String, isLive: Boolean, title: String?, subtit
         if (qualityVisible.value) qualityVisible.value = false else controlsVisible.value = false
     }
 
+    // The player surface itself must hold focus for remote keys to reach the
+    // onPreviewKeyEvent handler below; re-grab it whenever the controls hide.
+    val playerFocus = remember(hlsUrl) { FocusRequester() }
+    LaunchedEffect(hlsUrl) { runCatching { playerFocus.requestFocus() } }
+    LaunchedEffect(controlsVisible.value) {
+        if (!controlsVisible.value) runCatching { playerFocus.requestFocus() }
+    }
+
     Box(
         Modifier
             .fillMaxSize()
@@ -208,11 +217,19 @@ private fun NativePlayer(hlsUrl: String, isLive: Boolean, title: String?, subtit
                     else -> false
                 }
             }
+            .focusRequester(playerFocus)
+            .focusable()
     ) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = {
-                PlayerView(it).apply { useController = false }
+                PlayerView(it).apply {
+                    useController = false
+                    // Keep Android view focus out of the way of Compose's DPAD
+                    // handling above.
+                    isFocusable = false
+                    descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
+                }
             },
             update = { playerView -> playerView.player = player },
             onRelease = { playerView -> playerView.player = null }

@@ -102,6 +102,20 @@ private val Glass = Color(0x14FFFFFF)
 private val GlassBright = Color(0x22FFFFFF)
 private val Hairline = Color(0x1FFFFFFF)
 
+// Kick's image CDN sits behind Cloudflare, which can reject non-browser
+// user agents — every image request must present browser-like headers.
+private const val IMAGE_UA =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+
+@Composable
+internal fun kickImage(url: String?, crossfadeMs: Int = 250): ImageRequest =
+    ImageRequest.Builder(LocalContext.current)
+        .data(url)
+        .crossfade(crossfadeMs)
+        .setHeader("User-Agent", IMAGE_UA)
+        .setHeader("Referer", "https://kick.com/")
+        .build()
+
 /** Compact viewer count, e.g. 950, 12.3K, 1.2M. */
 fun formatViewers(count: Int): String = when {
     count >= 1_000_000 -> "%.1fM".format(count / 1_000_000.0)
@@ -143,8 +157,7 @@ fun TvShell(
             Crossfade(targetState = backdrop.url, label = "ambientBackdrop") { url ->
                 if (url != null) {
                     AsyncImage(
-                        model = ImageRequest.Builder(LocalContext.current)
-                            .data(url).crossfade(500).build(),
+                        model = kickImage(url, crossfadeMs = 500),
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
@@ -538,8 +551,7 @@ private fun CardArt(
         // Thumbnail (or branded placeholder) is the always-present base layer...
         if (!imageUrl.isNullOrBlank()) {
             AsyncImage(
-                model = ImageRequest.Builder(LocalContext.current)
-                    .data(imageUrl).crossfade(250).build(),
+                model = kickImage(imageUrl),
                 contentDescription = name,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
@@ -758,7 +770,7 @@ fun AvatarCircle(url: String?, name: String, size: Dp, modifier: Modifier = Modi
     ) {
         if (!url.isNullOrBlank()) {
             AsyncImage(
-                model = url,
+                model = kickImage(url),
                 contentDescription = name,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
@@ -996,16 +1008,18 @@ private fun LivePreviewSurface(
         onDispose { player.release() }
     }
 
-    // TextureView (not SurfaceView/PlayerView): it composites in the view
-    // hierarchy and is transparent until the first frame, so multiple cards no
-    // longer fight over a single video surface and render black.
+    // PlayerView inflated with surface_type=texture_view: TextureView composites
+    // in the view hierarchy (no SurfaceView black-box punch-through) while
+    // PlayerView handles aspect ratio, with resize_mode=zoom center-cropping the
+    // video to the card.
     AndroidView(
         modifier = modifier,
         factory = { ctx ->
-            android.view.TextureView(ctx).also { textureView ->
-                player.setVideoTextureView(textureView)
-            }
+            (android.view.LayoutInflater.from(ctx)
+                .inflate(tv.gl0rg.kick.R.layout.live_preview_player, null) as androidx.media3.ui.PlayerView)
+                .also { it.player = player }
         },
-        onRelease = { player.clearVideoTextureView(it) }
+        update = { it.player = player },
+        onRelease = { it.player = null }
     )
 }
