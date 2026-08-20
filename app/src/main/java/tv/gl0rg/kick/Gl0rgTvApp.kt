@@ -398,7 +398,10 @@ fun Gl0rgTvApp(
             },
             statusMessage = statusMessage.value
         )
-        is AppRoute.Player -> PlayerScreen(route = currentRoute.route)
+        is AppRoute.Player -> PlayerScreen(
+            route = currentRoute.route,
+            onExit = { route.value = AppRoute.Home }
+        )
     }
 }
 
