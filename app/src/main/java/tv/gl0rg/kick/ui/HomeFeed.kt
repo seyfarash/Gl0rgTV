@@ -1,6 +1,7 @@
 package tv.gl0rg.kick.ui
 
 import tv.gl0rg.kick.kick.KickChannel
+import tv.gl0rg.kick.kick.KickStream
 
 /** Pure, unit-testable rules for what the Home screen shows. */
 object HomeFeed {
@@ -10,4 +11,7 @@ object HomeFeed {
      */
     fun liveFollowed(favorites: List<KickChannel>): List<KickChannel> =
         favorites.filter { it.stream != null }
+
+    fun sortedByViewers(streams: List<KickStream>): List<KickStream> =
+        streams.sortedByDescending { it.viewerCount ?: -1 }
 }

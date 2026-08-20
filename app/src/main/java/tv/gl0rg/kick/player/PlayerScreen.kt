@@ -8,31 +8,24 @@ import android.view.WindowManager
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
+import androidx.annotation.OptIn
 import androidx.compose.foundation.background
-import androidx.compose.foundation.focusable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -40,8 +33,6 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -51,80 +42,103 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.delay
-import tv.gl0rg.kick.ui.Gl0rgMuted
-import tv.gl0rg.kick.ui.Gl0rgText
-import tv.gl0rg.kick.ui.KickGreen
-import tv.gl0rg.kick.ui.LiveBadge
-import tv.gl0rg.kick.ui.TvButton
+import tv.gl0rg.kick.ui.Gl0rg
 
 @Composable
-fun PlayerScreen(route: PlaybackRoute, modifier: Modifier = Modifier) {
+fun PlayerScreen(
+    route: PlaybackRoute,
+    onExit: () -> Unit,
+    modifier: Modifier = Modifier
+) {
     val context = LocalContext.current
-    DisposableEffect(context) {
-        val window = context.findActivity()?.window
-        window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
-    }
+    PlayerLifecycleEffect(context.findActivity(), LocalLifecycleOwner.current, onExit)
 
-    Box(modifier = modifier.fillMaxSize().background(Color.Black)) {
+    Box(modifier.fillMaxSize().background(Color.Black)) {
         when (route) {
-            is PlaybackRoute.Native -> NativePlayer(
-                hlsUrl = route.hlsUrl,
-                isLive = route.isLive,
-                title = route.title,
-                subtitle = route.subtitle
-            )
-            is PlaybackRoute.WebViewFallback -> WebViewPlayer(route.url)
+            is PlaybackRoute.Native -> NativePlayer(route.hlsUrl, route.isLive, onExit)
+            is PlaybackRoute.WebViewFallback -> WebViewPlayer(route.url, onExit)
         }
     }
 }
 
 @Composable
-private fun NativePlayer(hlsUrl: String, isLive: Boolean, title: String?, subtitle: String?) {
+internal fun PlayerLifecycleEffect(
+    activity: Activity?,
+    lifecycleOwner: androidx.lifecycle.LifecycleOwner,
+    onStop: () -> Unit
+) {
+    DisposableEffect(activity, lifecycleOwner, onStop) {
+        val window = activity?.window
+        window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                Lifecycle.Event.ON_STOP -> {
+                    window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    onStop()
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+}
+
+@Composable
+@OptIn(UnstableApi::class)
+private fun NativePlayer(
+    hlsUrl: String,
+    isLive: Boolean,
+    onExit: () -> Unit
+) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val wasPlaying = remember { mutableStateOf(false) }
-    val playbackError = remember(hlsUrl) { mutableStateOf<String?>(null) }
+    val overlay = remember(hlsUrl) { PlayerOverlayState() }
     val trackSelector = remember(hlsUrl) { DefaultTrackSelector(context) }
-    val quality = remember(hlsUrl) { mutableStateOf(PlayerQuality.Auto) }
-    val controlsVisible = remember(hlsUrl) { mutableStateOf(false) }
-    val qualityVisible = remember(hlsUrl) { mutableStateOf(false) }
-    val isPlaying = remember(hlsUrl) { mutableStateOf(true) }
+    var playbackError by remember(hlsUrl) { mutableStateOf<String?>(null) }
+    var isPlaying by remember(hlsUrl) { mutableStateOf(true) }
+    var positionMillis by remember(hlsUrl) { mutableLongStateOf(0L) }
+    var durationMillis by remember(hlsUrl) { mutableLongStateOf(0L) }
     val playerResult = remember(hlsUrl) {
         runCatching {
-            val httpDataSourceFactory = DefaultHttpDataSource.Factory()
-                .setUserAgent("Mozilla/5.0 (Android TV; Gl0rgTV)")
-                .setDefaultRequestProperties(
-                    mapOf(
-                        "Origin" to "https://kick.com",
-                        "Referer" to "https://kick.com/"
+            val sourceFactory = HlsMediaSource.Factory(
+                DefaultHttpDataSource.Factory()
+                    .setUserAgent("Mozilla/5.0 (Android TV; Gl0rgTV)")
+                    .setDefaultRequestProperties(
+                        mapOf(
+                            "Origin" to "https://kick.com",
+                            "Referer" to "https://kick.com/"
+                        )
                     )
-                )
-            val mediaSource = HlsMediaSource.Factory(httpDataSourceFactory)
-                .createMediaSource(MediaItem.fromUri(hlsUrl))
+            )
             ExoPlayer.Builder(context)
                 .setTrackSelector(trackSelector)
                 .build()
                 .apply {
-                addListener(object : Player.Listener {
-                    override fun onPlayerError(error: PlaybackException) {
-                        playbackError.value = error.message ?: error.errorCodeName
-                    }
+                    addListener(object : Player.Listener {
+                        override fun onPlayerError(error: PlaybackException) {
+                            playbackError = error.message ?: error.errorCodeName
+                        }
 
-                    override fun onIsPlayingChanged(playing: Boolean) {
-                        isPlaying.value = playing
-                    }
-                })
-                setMediaSource(mediaSource)
-                prepare()
-                playWhenReady = true
-            }
+                        override fun onIsPlayingChanged(playing: Boolean) {
+                            isPlaying = playing
+                        }
+                    })
+                    setMediaSource(sourceFactory.createMediaSource(MediaItem.fromUri(hlsUrl)))
+                    prepare()
+                    playWhenReady = true
+                }
         }
     }
     val player = playerResult.getOrNull()
@@ -132,52 +146,47 @@ private fun NativePlayer(hlsUrl: String, isLive: Boolean, title: String?, subtit
         PlayerError(playerResult.exceptionOrNull()?.message ?: "Could not start player")
         return
     }
-
-    playbackError.value?.let {
+    playbackError?.let {
         PlayerError(it)
         return
     }
 
     DisposableEffect(lifecycleOwner, player) {
         val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_STOP -> {
-                    wasPlaying.value = player.playWhenReady
-                    player.pause()
-                }
-                Lifecycle.Event.ON_START -> {
-                    if (wasPlaying.value) {
-                        player.play()
-                    }
-                }
-                else -> Unit
-            }
+            if (event == Lifecycle.Event.ON_STOP) player.stop()
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-
-    DisposableEffect(player) {
-        onDispose { player.release() }
-    }
-
-    LaunchedEffect(controlsVisible.value, qualityVisible.value, isPlaying.value) {
-        if (controlsVisible.value && !qualityVisible.value) {
-            delay(6000)
-            controlsVisible.value = false
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            player.stop()
+            player.release()
         }
     }
 
-    BackHandler(enabled = controlsVisible.value) {
-        if (qualityVisible.value) qualityVisible.value = false else controlsVisible.value = false
+    LaunchedEffect(player, isLive) {
+        while (true) {
+            positionMillis = player.currentPosition.coerceAtLeast(0L)
+            durationMillis = player.duration.coerceAtLeast(0L)
+            delay(500)
+        }
     }
 
-    // The player surface itself must hold focus for remote keys to reach the
-    // onPreviewKeyEvent handler below; re-grab it whenever the controls hide.
-    val playerFocus = remember(hlsUrl) { FocusRequester() }
-    LaunchedEffect(hlsUrl) { runCatching { playerFocus.requestFocus() } }
-    LaunchedEffect(controlsVisible.value) {
-        if (!controlsVisible.value) runCatching { playerFocus.requestFocus() }
+    LaunchedEffect(overlay.controlsVisible, overlay.qualityVisible, overlay.interactionGeneration) {
+        if (overlay.controlsVisible && !overlay.qualityVisible) {
+            delay(5_000)
+            overlay.hideControlsAfterTimeout()
+        }
+    }
+
+    BackHandler {
+        when (overlay.onBack()) {
+            PlayerBackResult.CLOSE_QUALITY,
+            PlayerBackResult.CLOSE_CONTROLS -> Unit
+            PlayerBackResult.EXIT_PLAYER -> {
+                player.stop()
+                onExit()
+            }
+        }
     }
 
     Box(
@@ -185,241 +194,143 @@ private fun NativePlayer(hlsUrl: String, isLive: Boolean, title: String?, subtit
             .fillMaxSize()
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                if (PlayerInputPolicy.consumeToRevealControls(overlay.controlsVisible, event.key)) {
+                    overlay.showControls()
+                    return@onPreviewKeyEvent true
+                }
                 when (event.key) {
-                    // OK toggles play/pause and shows the controls; once visible,
-                    // OK is handled by the focused control button.
-                    Key.DirectionCenter, Key.Enter -> {
-                        if (controlsVisible.value) {
-                            false
-                        } else {
-                            if (player.isPlaying) player.pause() else player.play()
-                            controlsVisible.value = true
-                            true
-                        }
-                    }
                     Key.MediaPlayPause, Key.Spacebar -> {
                         if (player.isPlaying) player.pause() else player.play()
-                        true
-                    }
-                    Key.Menu, Key.DirectionUp, Key.DirectionDown -> {
-                        controlsVisible.value = true
+                        overlay.showControls()
                         true
                     }
                     Key.MediaFastForward -> {
-                        if (isLive) {
-                            player.seekToDefaultPosition()
-                            player.play()
+                        if (isLive) player.seekToDefaultPosition()
+                        else player.seekTo((player.currentPosition + 10_000).coerceAtMost(player.duration))
+                        player.play()
+                        true
+                    }
+                    Key.MediaRewind -> {
+                        if (!isLive) {
+                            player.seekTo((player.currentPosition - 10_000).coerceAtLeast(0))
                             true
-                        } else {
-                            false
-                        }
+                        } else false
                     }
                     else -> false
                 }
             }
-            .focusRequester(playerFocus)
-            .focusable()
     ) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
-            factory = {
-                PlayerView(it).apply {
-                    useController = false
-                    // Keep Android view focus out of the way of Compose's DPAD
-                    // handling above.
-                    isFocusable = false
-                    descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
-                }
-            },
-            update = { playerView -> playerView.player = player },
-            onRelease = { playerView -> playerView.player = null }
+            factory = { PlayerView(it).apply { useController = false } },
+            update = { it.player = player },
+            onRelease = { it.player = null }
         )
-        if (controlsVisible.value) {
-            // Streamer info, top-left over a soft scrim.
-            Column(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .background(Brush.verticalGradient(listOf(Color(0xCC000000), Color.Transparent)))
-                    .padding(horizontal = 40.dp, vertical = 26.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (isLive) {
-                        LiveBadge()
-                        Spacer(Modifier.width(14.dp))
-                    }
-                    Text(
-                        text = title ?: "Now playing",
-                        color = Color.White,
-                        fontSize = 30.sp,
-                        fontWeight = FontWeight.Black,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                if (!subtitle.isNullOrBlank()) {
-                    Text(
-                        text = subtitle,
-                        color = Color.White.copy(alpha = 0.75f),
-                        fontSize = 16.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 4.dp)
-                    )
-                }
-            }
-            PlayerControls(
+        if (overlay.controlsVisible) {
+            BottomTransportControls(
                 isLive = isLive,
-                isPlaying = isPlaying.value,
-                quality = quality.value,
-                qualityVisible = qualityVisible.value,
-                onPlayPause = { if (player.isPlaying) player.pause() else player.play() },
-                onToggleQuality = { qualityVisible.value = !qualityVisible.value },
-                onQuality = { selected ->
-                    quality.value = selected
-                    trackSelector.parameters = trackSelector.buildUponParameters()
-                        .setMaxVideoSize(selected.maxWidth, selected.maxHeight)
-                        .build()
-                    qualityVisible.value = false
+                isPlaying = isPlaying,
+                positionMillis = positionMillis,
+                durationMillis = durationMillis,
+                quality = overlay.quality,
+                onPlayPause = {
+                    if (player.isPlaying) player.pause() else player.play()
+                    overlay.showControls()
                 },
-                onLive = {
+                onCatchUp = {
                     player.seekToDefaultPosition()
                     player.play()
+                    overlay.showControls()
+                },
+                onSeekBack = {
+                    player.seekTo((player.currentPosition - 10_000).coerceAtLeast(0))
+                    overlay.showControls()
+                },
+                onSeekForward = {
+                    player.seekTo((player.currentPosition + 10_000).coerceAtMost(player.duration))
+                    overlay.showControls()
+                },
+                onOpenQuality = { overlay.showQuality() },
+                modifier = Modifier.align(Alignment.BottomCenter)
+            )
+        }
+        if (overlay.qualityVisible) {
+            QualityPanel(
+                selected = overlay.quality,
+                onSelect = { quality ->
+                    overlay.selectQuality(quality)
+                    trackSelector.parameters = trackSelector.buildUponParameters()
+                        .setMaxVideoSize(quality.maxWidth, quality.maxHeight)
+                        .build()
                 },
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
+                    .align(Alignment.CenterEnd)
+                    .fillMaxHeight()
             )
         }
     }
-}
-
-@Composable
-private fun PlayerControls(
-    isLive: Boolean,
-    isPlaying: Boolean,
-    quality: PlayerQuality,
-    qualityVisible: Boolean,
-    onPlayPause: () -> Unit,
-    onToggleQuality: () -> Unit,
-    onQuality: (PlayerQuality) -> Unit,
-    onLive: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val firstFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { firstFocus.requestFocus() } }
-    Column(
-        modifier = modifier
-            .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xE6000000))))
-            .padding(horizontal = 40.dp)
-            .padding(top = 48.dp, bottom = 30.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        if (qualityVisible) {
-            // Quality sheet: a glass pill row that appears above the control bar.
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(30.dp))
-                    .background(Color(0x1FFFFFFF))
-                    .padding(8.dp)
-            ) {
-                PlayerQuality.entries.forEach { item ->
-                    TvButton(
-                        label = item.label,
-                        selected = quality == item,
-                        onClick = { onQuality(item) }
-                    )
-                }
-            }
-        }
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            TvButton(
-                label = if (isPlaying) "❚❚  Pause" else "▶  Play",
-                onClick = onPlayPause,
-                modifier = Modifier.focusRequester(firstFocus)
-            )
-            if (isLive) {
-                TvButton("●  Live", onClick = onLive)
-            }
-            TvButton(
-                label = "⚙  ${quality.label}",
-                onClick = onToggleQuality,
-                selected = qualityVisible
-            )
-        }
-    }
-}
-
-private enum class PlayerQuality(val label: String, val maxWidth: Int, val maxHeight: Int) {
-    Auto("Auto", Int.MAX_VALUE, Int.MAX_VALUE),
-    High("1080p", 1920, 1080),
-    Medium("720p", 1280, 720),
-    Low("480p", 854, 480)
 }
 
 @Composable
 private fun PlayerError(message: String) {
-    Box(
-        modifier = Modifier.fillMaxSize(),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier
-                .clip(RoundedCornerShape(24.dp))
-                .background(Color(0x14FFFFFF))
-                .padding(horizontal = 44.dp, vertical = 34.dp)
-        ) {
-            Text("Playback failed", color = KickGreen, fontSize = 26.sp, fontWeight = FontWeight.Black)
-            Text(
-                message,
-                color = Gl0rgText,
-                fontSize = 15.sp,
-                modifier = Modifier.padding(top = 12.dp)
-            )
-            Text(
-                "Press Back and try another stream.",
-                color = Gl0rgMuted,
-                fontSize = 13.sp,
-                modifier = Modifier.padding(top = 10.dp)
-            )
-        }
+    val colors = Gl0rg.colors
+    Column(Modifier.fillMaxSize().padding(40.dp)) {
+        Text("Playback failed", color = colors.accent, fontSize = 28.sp)
+        Text(message, color = colors.text, fontSize = 16.sp, modifier = Modifier.padding(top = 14.dp))
+        Text("Press Back to return.", color = colors.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 16.dp))
     }
 }
 
 @Composable
-private fun WebViewPlayer(url: String) {
+private fun WebViewPlayer(url: String, onExit: () -> Unit) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var webView by remember { mutableStateOf<WebView?>(null) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                webView?.stopLoading()
+                webView?.onPause()
+                webView?.pauseTimers()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    BackHandler {
+        webView?.stopLoading()
+        webView?.onPause()
+        webView?.pauseTimers()
+        onExit()
+    }
+
     AndroidView(
         modifier = Modifier.fillMaxSize(),
         factory = { context ->
             WebView(context).apply {
+                webView = this
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
                 settings.allowFileAccess = false
                 settings.allowContentAccess = false
                 webViewClient = object : WebViewClient() {
-                    override fun shouldOverrideUrlLoading(view: WebView, request: android.webkit.WebResourceRequest): Boolean {
-                        return !request.url.isKickHttpsHost()
-                    }
+                    override fun shouldOverrideUrlLoading(
+                        view: WebView,
+                        request: android.webkit.WebResourceRequest
+                    ): Boolean = !request.url.isKickHttpsHost()
                 }
                 loadUrl(url)
             }
         },
-        update = { webView ->
-            if (webView.url != url) {
-                webView.loadUrl(url)
-            }
-        },
-        onRelease = { webView ->
-            webView.stopLoading()
-            webView.onPause()
-            webView.pauseTimers()
-            webView.webViewClient = WebViewClient()
-            webView.destroy()
+        update = { if (it.url != url) it.loadUrl(url) },
+        onRelease = {
+            it.stopLoading()
+            it.onPause()
+            it.pauseTimers()
+            it.webViewClient = WebViewClient()
+            it.destroy()
+            webView = null
         }
     )
 }
@@ -429,9 +340,8 @@ private fun Uri.isKickHttpsHost(): Boolean {
     return scheme == "https" && (host == "kick.com" || host.endsWith(".kick.com"))
 }
 
-private tailrec fun Context.findActivity(): Activity? =
-    when (this) {
-        is Activity -> this
-        is ContextWrapper -> baseContext.findActivity()
-        else -> null
-    }
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}

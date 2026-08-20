@@ -35,4 +35,17 @@ class HomeFeedTest {
     fun liveFollowed_emptyWhenNoFavorites() {
         assertTrue(HomeFeed.liveFollowed(emptyList()).isEmpty())
     }
+
+    @Test
+    fun sortedByViewersPutsLargestAudienceFirstAndNullLast() {
+        fun stream(slug: String, viewers: Int?) = KickStream(
+            slug, slug, "Games", null, viewers, false, null
+        )
+
+        val result = HomeFeed.sortedByViewers(
+            listOf(stream("small", 5), stream("unknown", null), stream("big", 500))
+        )
+
+        assertEquals(listOf("big", "small", "unknown"), result.map { it.slug })
+    }
 }

@@ -4,9 +4,17 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.room.Room
 import tv.gl0rg.kick.kick.KickChannel
 import tv.gl0rg.kick.kick.KickStream
@@ -23,6 +31,8 @@ import tv.gl0rg.kick.kick.WebViewKickSessionProvider
 import tv.gl0rg.kick.library.FavoriteEntity
 import tv.gl0rg.kick.library.LibraryDatabase
 import tv.gl0rg.kick.library.RoomLibraryRepository
+import tv.gl0rg.kick.navigation.AppNavigator
+import tv.gl0rg.kick.navigation.LatestRequestGate
 import tv.gl0rg.kick.player.PlaybackRoute
 import tv.gl0rg.kick.player.PlayerScreen
 import tv.gl0rg.kick.player.StreamResolver
@@ -32,6 +42,13 @@ import tv.gl0rg.kick.ui.LoginScreen
 import tv.gl0rg.kick.ui.SearchScreen
 import tv.gl0rg.kick.ui.SettingsScreen
 import tv.gl0rg.kick.ui.ThemeOption
+import tv.gl0rg.kick.ui.components.HomeCategory
+import tv.gl0rg.kick.ui.components.SettingsAction
+import tv.gl0rg.kick.ui.home.HomeSectionState
+import tv.gl0rg.kick.ui.navigation.HomeFocusState
+import tv.gl0rg.kick.ui.preview.KickPreviewSourceResolver
+import tv.gl0rg.kick.ui.preview.Media3PreviewEngine
+import tv.gl0rg.kick.ui.preview.PreviewCoordinator
 import tv.gl0rg.kick.update.AppUpdate
 import tv.gl0rg.kick.update.GitHubUpdateClient
 import tv.gl0rg.kick.update.InstallLaunchResult
@@ -48,12 +65,26 @@ sealed interface AppRoute {
 }
 
 @Composable
+internal fun PreviewLifecycleEffect(
+    coordinator: PreviewCoordinator,
+    lifecycleOwner: LifecycleOwner = LocalLifecycleOwner.current
+) {
+    DisposableEffect(coordinator, lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) coordinator.clear()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+}
+
+@Composable
 fun Gl0rgTvApp(
     themeOption: ThemeOption,
     onThemeChange: (ThemeOption) -> Unit
 ) {
     val appContext = LocalContext.current.applicationContext
-    val route = remember { mutableStateOf<AppRoute>(AppRoute.Home) }
+    val navigator = remember { AppNavigator() }
     val statusMessage = remember { mutableStateOf<String?>(null) }
     val loginPhase = remember { mutableStateOf(LoginPhase.Waiting) }
     val scope = rememberCoroutineScope()
@@ -66,18 +97,39 @@ fun Gl0rgTvApp(
     val localLoginUrl = remember { mutableStateOf<String?>(null) }
     val isLoggedIn = remember { mutableStateOf(sessionProvider.hasSession()) }
     val favoriteChannels = remember { mutableStateOf<List<KickChannel>>(emptyList()) }
-    val liveStreams = remember { mutableStateOf<List<KickStream>>(emptyList()) }
-    val categoryStreams = remember { mutableStateOf<List<KickStream>>(emptyList()) }
+    val followedSection = remember { mutableStateOf(HomeSectionState<List<KickChannel>>(emptyList(), loading = true)) }
+    val topSection = remember { mutableStateOf(HomeSectionState<List<KickStream>>(emptyList(), loading = true)) }
+    val categorySection = remember { mutableStateOf(HomeSectionState<List<KickStream>>(emptyList(), loading = true)) }
     val selectedCategory = remember { mutableStateOf("Just Chatting") }
     val selectedCategorySlug = remember { mutableStateOf("just-chatting") }
     val searchResults = remember { mutableStateOf<List<KickChannel>>(emptyList()) }
     val searchHistory = remember { mutableStateOf<List<String>>(emptyList()) }
+    val channelVideoFocus = remember { mutableStateMapOf<String, Long>() }
+    val categoryRequestGate = remember { LatestRequestGate() }
+    val searchRequestGate = remember { LatestRequestGate() }
     val libraryRepository = remember(appContext) {
         val database = Room.databaseBuilder(appContext, LibraryDatabase::class.java, "gl0rgtv-library.db").build()
         RoomLibraryRepository(database.libraryDao())
     }
+    val previewEngine = remember(appContext) { Media3PreviewEngine(appContext) }
+    val previewSourceResolver = remember(kickClient) { KickPreviewSourceResolver(kickClient) }
+    val previewCoordinator = remember(previewSourceResolver, previewEngine, scope) {
+        PreviewCoordinator(scope, previewSourceResolver, previewEngine)
+    }
+    val homeFocusState = remember { HomeFocusState() }
+    val homeCategories = remember {
+        listOf(
+            HomeCategory("Just Chatting", "just-chatting", null),
+            HomeCategory("IRL", "irl", null),
+            HomeCategory("Minecraft", "minecraft", null),
+            HomeCategory("Grand Theft Auto V", "grand-theft-auto-v", null),
+            HomeCategory("Sports", "sports", null),
+            HomeCategory("Slots", "slots", null)
+        )
+    }
 
     suspend fun refreshFavorites() {
+        followedSection.value = followedSection.value.copy(loading = true, error = null)
         favoriteChannels.value = libraryRepository.favorites().map { favorite ->
             when (val result = kickClient.getChannel(favorite.slug)) {
                 is KickResult.Success -> result.value.copy(
@@ -87,36 +139,58 @@ fun Gl0rgTvApp(
                 is KickResult.Failure -> favorite.toKickChannel()
             }
         }
+        followedSection.value = HomeSectionState(favoriteChannels.value)
     }
 
-    // Always enrich through the channel API: the livestreams list returns bare
-    // IVS URLs that the CDN 403s, while the channel API returns signed
-    // (?token=) URLs that actually play. See StreamEnrichment.
-    suspend fun enrichStreams(streams: List<KickStream>): List<KickStream> =
-        streams.map { stream ->
-            when (val result = kickClient.getChannel(stream.slug)) {
-                is KickResult.Success -> StreamEnrichment.merge(stream, result.value.stream)
-                is KickResult.Failure -> stream
-            }
-        }
-
     suspend fun refreshBrowse() {
+        topSection.value = topSection.value.copy(loading = true, error = null)
         when (val result = kickClient.getLiveStreams()) {
-            is KickResult.Success -> liveStreams.value = enrichStreams(result.value)
-            is KickResult.Failure -> statusMessage.value = "Browse load failed (${result.reason})"
+            is KickResult.Success -> topSection.value = HomeSectionState(result.value)
+            is KickResult.Failure -> {
+                topSection.value = topSection.value.copy(loading = false, error = result.reason)
+                statusMessage.value = "Browse load failed (${result.reason})"
+            }
         }
     }
 
     suspend fun refreshCategory(name: String, slug: String, announce: Boolean) {
+        val request = categoryRequestGate.next()
         selectedCategory.value = name
         selectedCategorySlug.value = slug
+        categorySection.value = categorySection.value.copy(loading = true, error = null)
         if (announce) statusMessage.value = "Loading $name"
-        when (val result = kickClient.getCategoryStreams(slug)) {
+        val result = kickClient.getCategoryStreams(slug)
+        if (!categoryRequestGate.isCurrent(request)) return
+        when (result) {
             is KickResult.Success -> {
-                categoryStreams.value = enrichStreams(result.value)
+                categorySection.value = HomeSectionState(result.value)
                 if (announce) statusMessage.value = "${result.value.size} live in $name"
             }
-            is KickResult.Failure -> if (announce) statusMessage.value = "Category load failed (${result.reason})"
+            is KickResult.Failure -> {
+                categorySection.value = categorySection.value.copy(loading = false, error = result.reason)
+                if (announce) statusMessage.value = "Category load failed (${result.reason})"
+            }
+        }
+    }
+
+    fun navigate(route: AppRoute) {
+        previewCoordinator.clear()
+        navigator.navigate(route)
+    }
+
+    fun navigateBack() {
+        previewCoordinator.clear()
+        navigator.back()
+    }
+
+    fun openLiveStream(stream: KickStream) {
+        previewCoordinator.clear()
+        scope.launch {
+            val fresh = when (val result = kickClient.getChannel(stream.slug)) {
+                is KickResult.Success -> StreamEnrichment.merge(stream, result.value.stream)
+                is KickResult.Failure -> stream
+            }
+            navigate(AppRoute.Player(StreamResolver.resolve(fresh)))
         }
     }
 
@@ -134,6 +208,7 @@ fun Gl0rgTvApp(
         }
         searchHistory.value = (listOf(query) + searchHistory.value.filterNot { it.equals(query, ignoreCase = true) }).take(8)
         statusMessage.value = "Searching $query"
+        val request = searchRequestGate.next()
         scope.launch {
             when (val result = kickClient.searchChannels(query)) {
                 is KickResult.Success -> {
@@ -145,10 +220,13 @@ fun Gl0rgTvApp(
                     } else {
                         emptyList()
                     }
+                    if (!searchRequestGate.isCurrent(request)) return@launch
                     searchResults.value = (result.value.channels + exactFallback).distinctBy { it.slug }
                     statusMessage.value = "${searchResults.value.size} results"
                 }
-                is KickResult.Failure -> statusMessage.value = "Search failed (${result.reason})"
+                is KickResult.Failure -> if (searchRequestGate.isCurrent(request)) {
+                    statusMessage.value = "Search failed (${result.reason})"
+                }
             }
         }
     }
@@ -164,7 +242,8 @@ fun Gl0rgTvApp(
                     loginPhase.value = LoginPhase.Linked
                     statusMessage.value = "Kick session linked"
                     localLoginServer.stop()
-                    route.value = AppRoute.Home
+                    previewCoordinator.clear()
+                    navigator.reset(AppRoute.Home)
                 }
             },
             onError = { reason -> scope.launch { statusMessage.value = "Login server error ($reason)" } }
@@ -185,17 +264,6 @@ fun Gl0rgTvApp(
         }
     }
 
-    // Re-resolve a fresh signed playback URL at watch time (tokens expire).
-    val openStream: (KickStream) -> Unit = { stream ->
-        scope.launch {
-            val fresh = when (val result = kickClient.getChannel(stream.slug)) {
-                is KickResult.Success -> StreamEnrichment.merge(stream, result.value.stream)
-                is KickResult.Failure -> stream
-            }
-            route.value = AppRoute.Player(StreamResolver.resolve(fresh))
-        }
-    }
-
     val openChannel: (String) -> Unit = { input ->
         val slug = input.toKickChannelSlug()
         if (slug.isBlank()) {
@@ -210,7 +278,7 @@ fun Gl0rgTvApp(
                             is KickResult.Failure -> emptyList()
                         }
                         statusMessage.value = null
-                        route.value = AppRoute.Channel(result.value, videos)
+                        navigate(AppRoute.Channel(result.value, videos))
                     }
                     is KickResult.Failure -> statusMessage.value = "Could not open $slug (${result.reason})"
                 }
@@ -218,27 +286,47 @@ fun Gl0rgTvApp(
         }
     }
 
-    BackHandler(enabled = route.value != AppRoute.Home) {
-        route.value = AppRoute.Home
+    PreviewLifecycleEffect(previewCoordinator)
+    DisposableEffect(previewCoordinator, localLoginServer) {
+        onDispose {
+            previewCoordinator.close()
+            localLoginServer.stop()
+        }
     }
 
-    when (val currentRoute = route.value) {
+    BackHandler(enabled = navigator.current != AppRoute.Home) {
+        navigateBack()
+    }
+
+    when (val currentRoute = navigator.current) {
         AppRoute.Home -> HomeScreen(
-            onSearch = { route.value = AppRoute.Search },
-            onSettings = { route.value = AppRoute.Settings },
+            onSearch = { navigate(AppRoute.Search) },
+            onOpenSettings = { navigate(AppRoute.Settings) },
+            onOpenLogin = { navigate(AppRoute.Settings) },
             onOpenChannel = openChannel,
-            onOpenStream = openStream,
+            onOpenStream = ::openLiveStream,
             onBrowseCategory = { name, slug ->
                 loadCategory(name, slug)
             },
-            favorites = favoriteChannels.value,
-            liveStreams = liveStreams.value,
-            selectedCategory = selectedCategory.value,
-            categoryStreams = categoryStreams.value,
-            statusMessage = statusMessage.value
+            followed = followedSection.value,
+            topStreams = topSection.value,
+            categoryStreams = categorySection.value,
+            categories = homeCategories,
+            selectedCategorySlug = selectedCategorySlug.value,
+            settingsActions = listOf(
+                SettingsAction(
+                    key = "settings",
+                    label = "Settings",
+                    icon = Icons.Default.Settings,
+                    onClick = { navigate(AppRoute.Settings) }
+                )
+            ),
+            previewCoordinator = previewCoordinator,
+            previewPlayer = previewEngine.player,
+            focusState = homeFocusState
         )
         AppRoute.Search -> SearchScreen(
-            onBack = { route.value = AppRoute.Home },
+            onBack = ::navigateBack,
             onSearch = { runSearch(it) },
             onClearHistory = {
                 searchHistory.value = emptyList()
@@ -254,7 +342,7 @@ fun Gl0rgTvApp(
             phase = loginPhase.value,
             onBack = {
                 localLoginServer.stop()
-                route.value = AppRoute.Home
+                navigateBack()
             },
             onRestartServer = {
                 localLoginServer.stop()
@@ -262,19 +350,20 @@ fun Gl0rgTvApp(
             }
         )
         AppRoute.Settings -> SettingsScreen(
-            onBack = { route.value = AppRoute.Home },
+            onBack = ::navigateBack,
             themeOption = themeOption,
             onThemeChange = onThemeChange,
             onSignOut = {
                 sessionProvider.clear {
                     isLoggedIn.value = false
                     statusMessage.value = "Signed out"
-                    route.value = AppRoute.Home
+                    previewCoordinator.clear()
+                    navigator.reset(AppRoute.Home)
                 }
             },
             isLoggedIn = isLoggedIn.value,
             onRefreshLogin = {
-                route.value = AppRoute.Login
+                navigate(AppRoute.Login)
                 localLoginServer.stop()
                 startLocalLoginServer()
             },
@@ -319,7 +408,8 @@ fun Gl0rgTvApp(
         is AppRoute.Channel -> ChannelScreen(
             channel = currentRoute.channel,
             videos = currentRoute.videos,
-            onBack = { route.value = AppRoute.Search },
+            isFavorite = favoriteChannels.value.any { it.slug == currentRoute.channel.slug },
+            onBack = ::navigateBack,
             onWatch = {
                 val stream = currentRoute.channel.stream
                 if (stream == null) {
@@ -333,7 +423,7 @@ fun Gl0rgTvApp(
                             watchedAtMillis = System.currentTimeMillis()
                         )
                     }
-                    openStream(stream)
+                    openLiveStream(stream)
                 }
             },
             onWatchVideo = { video ->
@@ -341,24 +431,34 @@ fun Gl0rgTvApp(
                 if (source == null) {
                     statusMessage.value = "Video source unavailable"
                 } else {
-                    route.value = AppRoute.Player(PlaybackRoute.Native(source, isLive = false))
+                    navigate(AppRoute.Player(PlaybackRoute.Native(source, isLive = false)))
                 }
             },
             onFavorite = {
                 scope.launch {
+                    val favorite = favoriteChannels.value.none { it.slug == currentRoute.channel.slug }
                     libraryRepository.setFavorite(
                         slug = currentRoute.channel.slug,
                         displayName = currentRoute.channel.safeDisplayName,
                         avatarUrl = currentRoute.channel.avatarUrl,
-                        favorite = true
+                        favorite = favorite
                     )
                     refreshFavorites()
-                    statusMessage.value = "Favorited ${currentRoute.channel.safeDisplayName}"
+                    statusMessage.value = if (favorite) {
+                        "Favorited ${currentRoute.channel.safeDisplayName}"
+                    } else {
+                        "Removed ${currentRoute.channel.safeDisplayName} from favorites"
+                    }
                 }
             },
-            statusMessage = statusMessage.value
+            statusMessage = statusMessage.value,
+            restoreVideoId = channelVideoFocus[currentRoute.channel.slug],
+            onVideoFocused = { channelVideoFocus[currentRoute.channel.slug] = it }
         )
-        is AppRoute.Player -> PlayerScreen(route = currentRoute.route)
+        is AppRoute.Player -> PlayerScreen(
+            route = currentRoute.route,
+            onExit = ::navigateBack
+        )
     }
 }
 

@@ -1,14 +1,26 @@
 package tv.gl0rg.kick.ui
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import tv.gl0rg.kick.BuildConfig
+import tv.gl0rg.kick.ui.components.DestinationScaffold
+import tv.gl0rg.kick.ui.components.SectionHeading
+import tv.gl0rg.kick.ui.components.StatusMessage
+import tv.gl0rg.kick.ui.components.TvActionButton
 
 @Composable
 fun SettingsScreen(
@@ -24,67 +36,61 @@ fun SettingsScreen(
     onInstallUpdate: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    TvShell(
-        modifier = modifier,
-        navActions = listOf(
-            TvNavAction("Back", onClick = onBack),
-            TvNavAction("Settings", selected = true) {}
-        )
-    ) {
-        S0undLikeCanvas {
-            ScreenTitle(
-                title = "Settings",
-                subtitle = "Appearance, playback, and account."
-            )
-            Column {
-                SectionHeader("Theme")
-                Spacer(Modifier.height(14.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    ThemeOption.entries.forEach { option ->
-                        CategoryChip(
-                            label = option.displayName,
-                            onClick = { onThemeChange(option) },
-                            selected = option == themeOption
-                        )
-                    }
-                }
-            }
-            Column {
-                SectionHeader("Account")
-                Spacer(Modifier.height(14.dp))
-                InfoTile(
-                    title = if (isLoggedIn) "Kick session linked" else "Not logged in",
-                    body = if (isLoggedIn) {
-                        "Use Login / Refresh if Kick asks for a new session."
-                    } else {
-                        "Login / Refresh opens the phone QR login helper."
-                    },
-                    modifier = Modifier.fillMaxWidth(0.72f)
+    val colors = Gl0rg.colors
+    DestinationScaffold("Settings", onBack, modifier) {
+        Column(
+            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(18.dp)
+        ) {
+            SectionHeading("Kick Session")
+            Text(if (isLoggedIn) "Session linked" else "Not logged in", color = colors.muted)
+            FixedActionRow {
+                TvActionButton(
+                    "Login / Refresh",
+                    onClick = onRefreshLogin,
+                    icon = Icons.Default.AccountCircle,
+                    modifier = Modifier.width(190.dp)
                 )
-                Spacer(Modifier.height(14.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    TvButton("Login / Refresh", onClick = onRefreshLogin)
-                    TvButton("Sign Out", onClick = onSignOut)
+                TvActionButton("Sign Out", onClick = onSignOut, enabled = isLoggedIn, modifier = Modifier.width(190.dp))
+            }
+
+            SectionHeading("Appearance")
+            FixedActionRow {
+                ThemeOption.entries.forEach { option ->
+                    TvActionButton(
+                        option.displayName,
+                        onClick = { onThemeChange(option) },
+                        selected = option == themeOption,
+                        modifier = Modifier.width(190.dp)
+                    )
                 }
             }
-            Column {
-                SectionHeader("Playback")
-                Spacer(Modifier.height(14.dp))
-                InfoTile(
-                    title = "Native player first",
-                    body = "Streams play natively with quality control (Auto, 1080p, 720p, 480p) behind the ⚙ button. Kick WebView is the fallback. OK shows controls; Back exits.",
-                    modifier = Modifier.fillMaxWidth(0.72f)
+
+            SectionHeading("Playback")
+            Text("Auto quality with selectable 1080p, 720p, and 480p in the player.", color = colors.muted, fontSize = 14.sp)
+
+            SectionHeading("Updates")
+            FixedActionRow {
+                TvActionButton("Check Update", onClick = onCheckUpdate, modifier = Modifier.width(190.dp))
+                TvActionButton(
+                    "Install Update",
+                    onClick = onInstallUpdate,
+                    enabled = updateAvailable,
+                    modifier = Modifier.width(190.dp)
                 )
             }
-            Column {
-                SectionHeader("Updates")
-                Spacer(Modifier.height(14.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    TvButton("Check Update", onClick = onCheckUpdate)
-                    TvButton("Install Update", onClick = onInstallUpdate, enabled = updateAvailable)
-                }
-            }
-            StatusText(updateStatus)
+            StatusMessage(updateStatus)
+
+            SectionHeading("About")
+            Text("Gl0rgTV ${BuildConfig.VERSION_NAME}", color = colors.muted, fontSize = 14.sp)
         }
     }
+}
+
+@Composable
+private fun FixedActionRow(content: @Composable () -> Unit) {
+    Row(
+        modifier = Modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) { content() }
 }

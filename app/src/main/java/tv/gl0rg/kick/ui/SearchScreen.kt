@@ -1,20 +1,23 @@
 package tv.gl0rg.kick.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -24,13 +27,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import tv.gl0rg.kick.kick.KickChannel
+import tv.gl0rg.kick.ui.components.DestinationScaffold
+import tv.gl0rg.kick.ui.components.StatusMessage
+import tv.gl0rg.kick.ui.components.TvActionButton
+import tv.gl0rg.kick.ui.components.TvIconButton
 
 @Composable
 fun SearchScreen(
@@ -43,133 +49,78 @@ fun SearchScreen(
     statusMessage: String?,
     modifier: Modifier = Modifier
 ) {
-    val query = remember { mutableStateOf("") }
-    TvShell(
-        modifier = modifier,
-        navActions = listOf(
-            TvNavAction("Back", onClick = onBack),
-            TvNavAction("Search", selected = true) {}
-        )
-    ) {
-        S0undLikeCanvas {
-            ScreenTitle(
-                title = "Search",
-                subtitle = "Find a Kick channel by name, or paste a channel URL."
+    var query by remember { mutableStateOf("") }
+    DestinationScaffold("Search", onBack, modifier) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                singleLine = true,
+                label = { Text("Channel name") },
+                modifier = Modifier.width(480.dp).height(60.dp)
             )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            TvActionButton(
+                label = "Search",
+                icon = Icons.Default.Search,
+                enabled = query.isNotBlank(),
+                onClick = { onSearch(query) }
+            )
+        }
+        if (history.isNotEmpty()) {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                OutlinedTextField(
-                    value = query.value,
-                    onValueChange = { query.value = it },
-                    singleLine = true,
-                    placeholder = { Text("Channel name or URL", color = Gl0rgMuted) },
-                    shape = RoundedCornerShape(26.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = Gl0rgText,
-                        unfocusedTextColor = Gl0rgText,
-                        focusedBorderColor = KickGreen,
-                        unfocusedBorderColor = Color(0x1FFFFFFF),
-                        focusedContainerColor = Color(0x14FFFFFF),
-                        unfocusedContainerColor = Color(0x14FFFFFF),
-                        cursorColor = KickGreen
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth(0.56f)
-                        .height(60.dp)
-                )
-                TvButton(
-                    label = "Search",
-                    onClick = { onSearch(query.value) },
-                    enabled = query.value.isNotBlank()
-                )
-            }
-            if (history.isNotEmpty()) {
-                Column {
-                    SectionHeader("Recent")
-                    Spacer(Modifier.height(14.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        history.take(4).forEach { previous ->
-                            TvButton(
-                                label = previous,
-                                onClick = {
-                                    query.value = previous
-                                    onSearch(previous)
-                                }
-                            )
-                        }
-                        TvButton("Clear", onClick = onClearHistory)
-                    }
+                items(history, key = { it }) { item ->
+                    TvActionButton(item, onClick = { query = item; onSearch(item) })
+                }
+                item(key = "clear-history") {
+                    TvIconButton(
+                        icon = Icons.Default.Close,
+                        contentDescription = "Clear search history",
+                        onClick = onClearHistory
+                    )
                 }
             }
-            StatusText(statusMessage)
-            Column {
-                SectionHeader("Results")
-                Spacer(Modifier.height(14.dp))
-                if (results.isEmpty()) {
-                    Text("No results yet.", color = Gl0rgMuted, fontSize = 14.sp)
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        results.take(8).forEach { channel ->
-                            SearchResultRow(channel = channel, onClick = { onOpenChannel(channel.slug) })
-                        }
-                    }
-                }
+        }
+        StatusMessage(statusMessage)
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            items(results, key = { it.slug }) { channel ->
+                SearchResultCard(channel) { onOpenChannel(channel.slug) }
             }
         }
     }
 }
 
 @Composable
-private fun SearchResultRow(
-    channel: KickChannel,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    var focused by remember { mutableStateOf(false) }
-    val backdrop = LocalBackdrop.current
-    val shape = RoundedCornerShape(18.dp)
+private fun SearchResultCard(channel: KickChannel, onClick: () -> Unit) {
+    val colors = Gl0rg.colors
     Row(
-        modifier = modifier
-            .fillMaxWidth(0.72f)
-            .clip(shape)
-            .background(if (focused) Color(0x22FFFFFF) else Color(0x14FFFFFF))
-            .border(
-                width = if (focused) 2.dp else 1.dp,
-                color = if (focused) KickGreen else Color(0x1FFFFFFF),
-                shape = shape
-            )
-            .onFocusChanged {
-                focused = it.isFocused
-                if (it.isFocused && !channel.avatarUrl.isNullOrBlank()) backdrop?.url = channel.avatarUrl
-            }
-            .focusable()
+        modifier = Modifier
+            .width(286.dp)
+            .height(88.dp)
+            .clip(RoundedCornerShape(7.dp))
+            .background(colors.surfaceAlt)
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        AvatarCircle(url = channel.avatarUrl, name = channel.safeDisplayName, size = 46.dp)
-        Spacer(Modifier.width(16.dp))
+        AsyncImage(
+            model = channel.avatarUrl,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.size(62.dp).clip(CircleShape).background(colors.surface)
+        )
         Column(Modifier.weight(1f)) {
-            Text(
-                text = channel.safeDisplayName,
-                color = if (focused) KickGreen else Gl0rgText,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = "kick.com/${channel.slug}",
-                color = Gl0rgMuted,
-                fontSize = 13.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        if (channel.stream != null) {
-            LiveBadge()
+            Text(channel.safeDisplayName, color = colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("/${channel.slug}", color = colors.muted, fontSize = 13.sp)
+            if (channel.stream != null) Text("LIVE", color = colors.live, fontSize = 12.sp)
         }
     }
 }
