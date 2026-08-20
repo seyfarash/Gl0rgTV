@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.DisposableEffect
@@ -30,6 +31,7 @@ import tv.gl0rg.kick.library.FavoriteEntity
 import tv.gl0rg.kick.library.LibraryDatabase
 import tv.gl0rg.kick.library.RoomLibraryRepository
 import tv.gl0rg.kick.navigation.AppNavigator
+import tv.gl0rg.kick.navigation.LatestRequestGate
 import tv.gl0rg.kick.player.PlaybackRoute
 import tv.gl0rg.kick.player.PlayerScreen
 import tv.gl0rg.kick.player.StreamResolver
@@ -101,6 +103,9 @@ fun Gl0rgTvApp(
     val selectedCategorySlug = remember { mutableStateOf("just-chatting") }
     val searchResults = remember { mutableStateOf<List<KickChannel>>(emptyList()) }
     val searchHistory = remember { mutableStateOf<List<String>>(emptyList()) }
+    val channelVideoFocus = remember { mutableStateMapOf<String, Long>() }
+    val categoryRequestGate = remember { LatestRequestGate() }
+    val searchRequestGate = remember { LatestRequestGate() }
     val libraryRepository = remember(appContext) {
         val database = Room.databaseBuilder(appContext, LibraryDatabase::class.java, "gl0rgtv-library.db").build()
         RoomLibraryRepository(database.libraryDao())
@@ -148,11 +153,14 @@ fun Gl0rgTvApp(
     }
 
     suspend fun refreshCategory(name: String, slug: String, announce: Boolean) {
+        val request = categoryRequestGate.next()
         selectedCategory.value = name
         selectedCategorySlug.value = slug
         categorySection.value = categorySection.value.copy(loading = true, error = null)
         if (announce) statusMessage.value = "Loading $name"
-        when (val result = kickClient.getCategoryStreams(slug)) {
+        val result = kickClient.getCategoryStreams(slug)
+        if (!categoryRequestGate.isCurrent(request)) return
+        when (result) {
             is KickResult.Success -> {
                 categorySection.value = HomeSectionState(result.value)
                 if (announce) statusMessage.value = "${result.value.size} live in $name"
@@ -203,6 +211,7 @@ fun Gl0rgTvApp(
         }
         searchHistory.value = (listOf(query) + searchHistory.value.filterNot { it.equals(query, ignoreCase = true) }).take(8)
         statusMessage.value = "Searching $query"
+        val request = searchRequestGate.next()
         scope.launch {
             when (val result = kickClient.searchChannels(query)) {
                 is KickResult.Success -> {
@@ -214,10 +223,13 @@ fun Gl0rgTvApp(
                     } else {
                         emptyList()
                     }
+                    if (!searchRequestGate.isCurrent(request)) return@launch
                     searchResults.value = (result.value.channels + exactFallback).distinctBy { it.slug }
                     statusMessage.value = "${searchResults.value.size} results"
                 }
-                is KickResult.Failure -> statusMessage.value = "Search failed (${result.reason})"
+                is KickResult.Failure -> if (searchRequestGate.isCurrent(request)) {
+                    statusMessage.value = "Search failed (${result.reason})"
+                }
             }
         }
     }
@@ -442,7 +454,9 @@ fun Gl0rgTvApp(
                     }
                 }
             },
-            statusMessage = statusMessage.value
+            statusMessage = statusMessage.value,
+            restoreVideoId = channelVideoFocus[currentRoute.channel.slug],
+            onVideoFocused = { channelVideoFocus[currentRoute.channel.slug] = it }
         )
         is AppRoute.Player -> PlayerScreen(
             route = currentRoute.route,

@@ -110,6 +110,7 @@ fun TvNavigationShell(
 
     BackHandler(enabled = railOpen) {
         onRailOpenChange(false)
+        restoreTarget?.let(onRestoreFocus)
     }
 }
 
@@ -122,6 +123,7 @@ private fun TvNavigationItem(
     val colors = Gl0rg.colors
     Row(
         modifier = modifier
+            .testTag("nav-${destination.key}")
             .width(220.dp)
             .background(
                 color = when {

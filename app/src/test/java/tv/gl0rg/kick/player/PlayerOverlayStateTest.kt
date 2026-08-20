@@ -45,4 +45,22 @@ class PlayerOverlayStateTest {
         assertTrue(state.hideControlsAfterTimeout())
         assertFalse(state.controlsVisible)
     }
+
+    @Test
+    fun repeatedInteractionResetsAutoHideGeneration() {
+        val state = PlayerOverlayState()
+
+        state.showControls()
+        val first = state.interactionGeneration
+        state.showControls()
+
+        assertTrue(state.interactionGeneration > first)
+    }
+
+    @Test
+    fun visibleControlsLetDpadEventsReachFocusedButtons() {
+        assertTrue(PlayerInputPolicy.consumeToRevealControls(false, androidx.compose.ui.input.key.Key.DirectionCenter))
+        assertFalse(PlayerInputPolicy.consumeToRevealControls(true, androidx.compose.ui.input.key.Key.DirectionCenter))
+        assertFalse(PlayerInputPolicy.consumeToRevealControls(true, androidx.compose.ui.input.key.Key.DirectionUp))
+    }
 }

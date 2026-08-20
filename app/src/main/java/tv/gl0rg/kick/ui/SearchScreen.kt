@@ -2,7 +2,6 @@ package tv.gl0rg.kick.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -11,7 +10,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -70,27 +70,27 @@ fun SearchScreen(
             )
         }
         if (history.isNotEmpty()) {
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
+            LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                history.forEach { item ->
+                items(history, key = { it }) { item ->
                     TvActionButton(item, onClick = { query = item; onSearch(item) })
                 }
-                TvIconButton(
-                    icon = Icons.Default.Close,
-                    contentDescription = "Clear search history",
-                    onClick = onClearHistory
-                )
+                item(key = "clear-history") {
+                    TvIconButton(
+                        icon = Icons.Default.Close,
+                        contentDescription = "Clear search history",
+                        onClick = onClearHistory
+                    )
+                }
             }
         }
         StatusMessage(statusMessage)
-        Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
+        LazyRow(
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            results.forEach { channel ->
+            items(results, key = { it.slug }) { channel ->
                 SearchResultCard(channel) { onOpenChannel(channel.slug) }
             }
         }

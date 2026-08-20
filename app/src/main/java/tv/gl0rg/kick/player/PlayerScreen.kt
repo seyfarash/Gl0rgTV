@@ -58,16 +58,39 @@ fun PlayerScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    DisposableEffect(context) {
-        val window = context.findActivity()?.window
-        window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
-    }
+    PlayerLifecycleEffect(context.findActivity(), LocalLifecycleOwner.current, onExit)
 
     Box(modifier.fillMaxSize().background(Color.Black)) {
         when (route) {
             is PlaybackRoute.Native -> NativePlayer(route.hlsUrl, route.isLive, onExit)
             is PlaybackRoute.WebViewFallback -> WebViewPlayer(route.url, onExit)
+        }
+    }
+}
+
+@Composable
+internal fun PlayerLifecycleEffect(
+    activity: Activity?,
+    lifecycleOwner: androidx.lifecycle.LifecycleOwner,
+    onStop: () -> Unit
+) {
+    DisposableEffect(activity, lifecycleOwner, onStop) {
+        val window = activity?.window
+        window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                Lifecycle.Event.ON_STOP -> {
+                    window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    onStop()
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
     }
 }
@@ -148,7 +171,7 @@ private fun NativePlayer(
         }
     }
 
-    LaunchedEffect(overlay.controlsVisible, overlay.qualityVisible) {
+    LaunchedEffect(overlay.controlsVisible, overlay.qualityVisible, overlay.interactionGeneration) {
         if (overlay.controlsVisible && !overlay.qualityVisible) {
             delay(5_000)
             overlay.hideControlsAfterTimeout()
@@ -171,11 +194,11 @@ private fun NativePlayer(
             .fillMaxSize()
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                if (PlayerInputPolicy.consumeToRevealControls(overlay.controlsVisible, event.key)) {
+                    overlay.showControls()
+                    return@onPreviewKeyEvent true
+                }
                 when (event.key) {
-                    Key.DirectionCenter, Key.Enter, Key.Menu, Key.DirectionUp, Key.DirectionDown -> {
-                        overlay.showControls()
-                        true
-                    }
                     Key.MediaPlayPause, Key.Spacebar -> {
                         if (player.isPlaying) player.pause() else player.play()
                         overlay.showControls()
@@ -210,11 +233,22 @@ private fun NativePlayer(
                 positionMillis = positionMillis,
                 durationMillis = durationMillis,
                 quality = overlay.quality,
-                onPlayPause = { if (player.isPlaying) player.pause() else player.play() },
-                onCatchUp = { player.seekToDefaultPosition(); player.play() },
-                onSeekBack = { player.seekTo((player.currentPosition - 10_000).coerceAtLeast(0)) },
+                onPlayPause = {
+                    if (player.isPlaying) player.pause() else player.play()
+                    overlay.showControls()
+                },
+                onCatchUp = {
+                    player.seekToDefaultPosition()
+                    player.play()
+                    overlay.showControls()
+                },
+                onSeekBack = {
+                    player.seekTo((player.currentPosition - 10_000).coerceAtLeast(0))
+                    overlay.showControls()
+                },
                 onSeekForward = {
                     player.seekTo((player.currentPosition + 10_000).coerceAtMost(player.duration))
+                    overlay.showControls()
                 },
                 onOpenQuality = { overlay.showQuality() },
                 modifier = Modifier.align(Alignment.BottomCenter)

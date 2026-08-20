@@ -26,6 +26,7 @@ interface PreviewSourceResolver {
 }
 
 interface PreviewEngine {
+    fun setErrorListener(listener: () -> Unit) = Unit
     fun play(url: String)
     fun stop()
     fun release()
@@ -43,6 +44,16 @@ class PreviewCoordinator(
     private var job: Job? = null
     private var requestedSlug: String? = null
     private var closed = false
+
+    init {
+        engine.setErrorListener {
+            val slug = requestedSlug ?: return@setErrorListener
+            job?.cancel()
+            job = null
+            engine.stop()
+            mutableState.value = PreviewState.Failed(slug)
+        }
+    }
 
     fun focus(request: PreviewRequest) {
         if (closed) return

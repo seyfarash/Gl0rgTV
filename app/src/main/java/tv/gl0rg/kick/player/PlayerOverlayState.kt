@@ -1,8 +1,10 @@
 package tv.gl0rg.kick.player
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.input.key.Key
 
 enum class PlayerQuality(
     val label: String,
@@ -22,6 +24,9 @@ enum class PlayerBackResult {
 }
 
 class PlayerOverlayState {
+    var interactionGeneration by mutableLongStateOf(0L)
+        private set
+
     var controlsVisible by mutableStateOf(false)
         private set
 
@@ -33,6 +38,7 @@ class PlayerOverlayState {
 
     fun showControls() {
         controlsVisible = true
+        interactionGeneration++
     }
 
     fun showQuality() {
@@ -43,6 +49,7 @@ class PlayerOverlayState {
     fun selectQuality(value: PlayerQuality) {
         quality = value
         qualityVisible = false
+        interactionGeneration++
     }
 
     fun hideControlsAfterTimeout(): Boolean {
@@ -62,4 +69,16 @@ class PlayerOverlayState {
         }
         else -> PlayerBackResult.EXIT_PLAYER
     }
+}
+
+object PlayerInputPolicy {
+    fun consumeToRevealControls(controlsVisible: Boolean, key: Key): Boolean =
+        key == Key.Menu || (!controlsVisible && key in revealKeys)
+
+    private val revealKeys = setOf(
+        Key.DirectionCenter,
+        Key.Enter,
+        Key.DirectionUp,
+        Key.DirectionDown
+    )
 }

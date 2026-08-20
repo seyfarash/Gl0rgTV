@@ -81,16 +81,33 @@ fun HomeScreen(
     val scope = rememberCoroutineScope()
     val searchFocus = remember { FocusRequester() }
     var railOpen by remember { mutableStateOf(false) }
-    var restoreTarget by remember { mutableStateOf<HomeFocusTarget?>(null) }
+    var restoreTarget by remember { mutableStateOf(focusState.lastTarget()) }
 
     fun openRail() {
         previewCoordinator.clear()
         railOpen = true
     }
 
+    fun targetFor(row: HomeRowKey): HomeFocusTarget? {
+        val saved = focusState.lastItem(row)
+        val first = when (row) {
+            HomeRowKey.SEARCH -> "search"
+            HomeRowKey.FOLLOWED_LIVE -> followed.data.firstOrNull { it.stream != null }?.slug
+            HomeRowKey.FOLLOWED_CHANNELS -> followed.data.firstOrNull()?.slug
+            HomeRowKey.CATEGORIES -> categories.firstOrNull()?.slug
+            HomeRowKey.CATEGORY_STREAMS -> categoryStreams.data.firstOrNull()?.slug
+            HomeRowKey.TOP_STREAMERS -> topStreams.data.firstOrNull()?.slug
+            HomeRowKey.SETTINGS -> settingsActions.firstOrNull()?.key
+        }
+        return (saved ?: first)?.let { HomeFocusTarget(row, it) }
+    }
+
     fun scrollTo(row: HomeRowKey) {
         scope.launch {
             listState.animateScrollToItem(row.index)
+            restoreTarget = null
+            withFrameNanos { }
+            restoreTarget = targetFor(row)
             railOpen = false
         }
     }
@@ -117,6 +134,8 @@ fun HomeScreen(
         onRestoreFocus = { target ->
             scope.launch {
                 listState.scrollToItem(target.row.index)
+                restoreTarget = null
+                withFrameNanos { }
                 restoreTarget = target
             }
         }
@@ -217,9 +236,15 @@ fun HomeScreen(
         }
     }
     LaunchedEffect(Unit) {
-        if (focusState.lastTarget() == null) {
+        val savedTarget = focusState.lastTarget()
+        if (savedTarget == null) {
             withFrameNanos { }
             runCatching { searchFocus.requestFocus() }
+        } else {
+            listState.scrollToItem(savedTarget.row.index)
+            restoreTarget = null
+            withFrameNanos { }
+            restoreTarget = savedTarget
         }
     }
 }

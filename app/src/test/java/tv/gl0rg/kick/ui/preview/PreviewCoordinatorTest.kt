@@ -61,6 +61,20 @@ class PreviewCoordinatorTest {
         assertEquals(1, engine.releaseCount)
     }
 
+    @Test
+    fun asynchronousEngineFailureRestoresThumbnailState() = runTest {
+        val engine = RecordingPreviewEngine()
+        val coordinator = PreviewCoordinator(this, DirectResolver(), engine)
+        coordinator.focus(PreviewRequest("alice", "https://cdn/alice.m3u8"))
+        advanceTimeBy(350)
+        runCurrent()
+
+        engine.fail()
+
+        assertEquals(PreviewState.Failed("alice"), coordinator.state.value)
+        assertEquals(2, engine.stopCount)
+    }
+
     private class DirectResolver : PreviewSourceResolver {
         override suspend fun resolve(request: PreviewRequest): String? = request.hlsUrl
     }
@@ -69,6 +83,13 @@ class PreviewCoordinatorTest {
         val played = mutableListOf<String>()
         var stopCount = 0
         var releaseCount = 0
+        private var onError: () -> Unit = {}
+
+        override fun setErrorListener(listener: () -> Unit) {
+            onError = listener
+        }
+
+        fun fail() = onError()
 
         override fun play(url: String) {
             played += url

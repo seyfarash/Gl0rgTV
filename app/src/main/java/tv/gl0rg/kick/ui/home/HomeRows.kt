@@ -15,6 +15,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -81,6 +82,7 @@ fun FollowedChannelsRow(
     }
     LaunchedEffect(restoreTarget, channels) {
         if (restoreTarget?.row == HomeRowKey.FOLLOWED_CHANNELS) {
+            withFrameNanos { }
             requesters[restoreTarget.itemKey]?.let { runCatching { it.requestFocus() } }
         }
     }
@@ -124,6 +126,7 @@ fun CategoriesRow(
     }
     LaunchedEffect(restoreTarget, categories) {
         if (restoreTarget?.row == HomeRowKey.CATEGORIES) {
+            withFrameNanos { }
             requesters[restoreTarget.itemKey]?.let { runCatching { it.requestFocus() } }
         }
     }
@@ -169,6 +172,7 @@ fun StreamRow(
     }
     LaunchedEffect(restoreTarget, streams) {
         if (restoreTarget?.row == rowKey) {
+            withFrameNanos { }
             requesters[restoreTarget.itemKey]?.let { runCatching { it.requestFocus() } }
         }
     }
@@ -216,6 +220,7 @@ fun SettingsActionsRow(
     }
     LaunchedEffect(restoreTarget, actions) {
         if (restoreTarget?.row == HomeRowKey.SETTINGS) {
+            withFrameNanos { }
             requesters[restoreTarget.itemKey]?.let { runCatching { it.requestFocus() } }
         }
     }
