@@ -1,14 +1,11 @@
 package tv.gl0rg.kick.ui
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -16,6 +13,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import tv.gl0rg.kick.kick.LoginPhase
+import tv.gl0rg.kick.ui.components.DestinationScaffold
+import tv.gl0rg.kick.ui.components.StatusMessage
+import tv.gl0rg.kick.ui.components.TvActionButton
 
 @Composable
 fun LoginScreen(
@@ -26,69 +26,41 @@ fun LoginScreen(
     onRestartServer: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    TvShell(
-        modifier = modifier,
-        navActions = listOf(
-            TvNavAction("Back", onClick = onBack),
-            TvNavAction("Login", selected = true) {}
-        )
-    ) {
-        Column {
-            ScreenTitle(
-                title = "Link Kick Session",
-                subtitle = "Scan the QR code or open the address on a phone or computer on the same Wi-Fi."
-            )
-            Spacer(Modifier.height(20.dp))
-            LoginPhaseChip(phase)
-            Spacer(Modifier.height(24.dp))
-            Row {
-                localLoginUrl?.let { QrCode(it) }
-                Spacer(Modifier.width(24.dp))
-                Column {
-                    InfoTile(
-                        title = "1 · Open this address",
-                        body = localLoginUrl ?: "Starting local login server…"
-                    )
-                    Spacer(Modifier.height(16.dp))
-                    InfoTile(
-                        title = "2 · Log in to Kick",
-                        body = "The helper opens the real Kick site. Sign in there as usual."
-                    )
-                    Spacer(Modifier.height(16.dp))
-                    InfoTile(
-                        title = "3 · Paste the Cookie header",
-                        body = "Computer is easiest: F12 → Network → refresh Kick → pick a kick.com request → copy Request Headers → Cookie → paste → submit."
-                    )
-                }
+    val colors = Gl0rg.colors
+    DestinationScaffold("Link Kick Session", onBack, modifier) {
+        Row(
+            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(28.dp)
+        ) {
+            localLoginUrl?.let { QrCode(it) }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Text(phase.label, color = phase.color(), fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text("1. Connect your phone or computer to the same Wi-Fi as this TV.", color = colors.text)
+                Text("2. Scan the QR code or open this local address:", color = colors.text)
+                Text(localLoginUrl ?: "Starting login link...", color = colors.accent)
+                Text("3. Use the helper's Login to Kick link. It opens the real kick.com sign-in page.", color = colors.text)
+                Text("4. After signing in, open browser developer tools, choose Network, refresh Kick, select a kick.com request, and copy the Cookie request header.", color = colors.text)
+                Text("5. Paste that Cookie value into the helper and submit it. The page closes after the TV validates the session.", color = colors.text)
+                TvActionButton("New Login Link", onClick = onRestartServer)
+                StatusMessage(statusMessage)
+                Text("Kick keeps the session active until its cookie expires or you sign out.", color = colors.muted, fontSize = 13.sp)
             }
-            Spacer(Modifier.height(24.dp))
-            TvButton("New Login Link", onClick = onRestartServer)
-            Spacer(Modifier.height(18.dp))
-            StatusText(statusMessage)
-            Spacer(Modifier.height(14.dp))
-            Text(
-                text = "Session lasts until Kick expires the cookie or you sign out.",
-                color = Gl0rgMuted,
-                fontSize = 14.sp
-            )
         }
     }
 }
 
-@Composable
-private fun LoginPhaseChip(phase: LoginPhase) {
-    val (label, color) = when (phase) {
-        LoginPhase.Waiting -> "● Waiting for your phone…" to KickGreen
-        LoginPhase.InvalidCookie -> "● Cookie not recognized — try again" to Gl0rgLive
-        LoginPhase.Linked -> "✓ Linked! Returning to home…" to KickGreen
+private val LoginPhase.label: String
+    get() = when (this) {
+        LoginPhase.Waiting -> "Waiting for login"
+        LoginPhase.InvalidCookie -> "Cookie not recognized. Try again."
+        LoginPhase.Linked -> "Session linked"
     }
-    Text(
-        text = label,
-        color = Gl0rgAccentText,
-        fontSize = 16.sp,
-        fontWeight = FontWeight.Bold,
-        modifier = Modifier
-            .background(color, RoundedCornerShape(20.dp))
-            .padding(horizontal = 18.dp, vertical = 8.dp)
-    )
+
+@Composable
+private fun LoginPhase.color() = when (this) {
+    LoginPhase.Waiting, LoginPhase.Linked -> Gl0rg.colors.accent
+    LoginPhase.InvalidCookie -> Gl0rg.colors.live
 }

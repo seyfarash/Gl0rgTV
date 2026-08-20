@@ -359,6 +359,7 @@ fun Gl0rgTvApp(
         is AppRoute.Channel -> ChannelScreen(
             channel = currentRoute.channel,
             videos = currentRoute.videos,
+            isFavorite = favoriteChannels.value.any { it.slug == currentRoute.channel.slug },
             onBack = { route.value = AppRoute.Search },
             onWatch = {
                 val stream = currentRoute.channel.stream
@@ -386,14 +387,19 @@ fun Gl0rgTvApp(
             },
             onFavorite = {
                 scope.launch {
+                    val favorite = favoriteChannels.value.none { it.slug == currentRoute.channel.slug }
                     libraryRepository.setFavorite(
                         slug = currentRoute.channel.slug,
                         displayName = currentRoute.channel.safeDisplayName,
                         avatarUrl = currentRoute.channel.avatarUrl,
-                        favorite = true
+                        favorite = favorite
                     )
                     refreshFavorites()
-                    statusMessage.value = "Favorited ${currentRoute.channel.safeDisplayName}"
+                    statusMessage.value = if (favorite) {
+                        "Favorited ${currentRoute.channel.safeDisplayName}"
+                    } else {
+                        "Removed ${currentRoute.channel.safeDisplayName} from favorites"
+                    }
                 }
             },
             statusMessage = statusMessage.value
