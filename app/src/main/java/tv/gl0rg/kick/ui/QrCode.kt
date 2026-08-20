@@ -28,7 +28,7 @@ fun QrCode(
     Box(
         modifier = modifier
             .background(Color.White, RoundedCornerShape(8.dp))
-            .border(2.dp, KickGreen, RoundedCornerShape(8.dp))
+            .border(2.dp, Gl0rg.colors.accent, RoundedCornerShape(8.dp))
             .padding(10.dp)
     ) {
         Image(

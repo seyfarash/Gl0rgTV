@@ -1,11 +1,14 @@
 package tv.gl0rg.kick.ui.preview
 
 import android.content.Context
+import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsMediaSource
 
+@OptIn(UnstableApi::class)
 class Media3PreviewEngine(context: Context) : PreviewEngine {
     private val mediaSourceFactory = HlsMediaSource.Factory(
         DefaultHttpDataSource.Factory()
