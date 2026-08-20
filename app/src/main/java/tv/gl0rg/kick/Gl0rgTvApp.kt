@@ -6,6 +6,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.ui.platform.LocalContext
 import androidx.room.Room
 import tv.gl0rg.kick.kick.KickChannel
@@ -31,6 +33,13 @@ import tv.gl0rg.kick.ui.LoginScreen
 import tv.gl0rg.kick.ui.SearchScreen
 import tv.gl0rg.kick.ui.SettingsScreen
 import tv.gl0rg.kick.ui.ThemeOption
+import tv.gl0rg.kick.ui.components.HomeCategory
+import tv.gl0rg.kick.ui.components.SettingsAction
+import tv.gl0rg.kick.ui.home.HomeSectionState
+import tv.gl0rg.kick.ui.navigation.HomeFocusState
+import tv.gl0rg.kick.ui.preview.KickPreviewSourceResolver
+import tv.gl0rg.kick.ui.preview.Media3PreviewEngine
+import tv.gl0rg.kick.ui.preview.PreviewCoordinator
 import tv.gl0rg.kick.update.AppUpdate
 import tv.gl0rg.kick.update.GitHubUpdateClient
 import tv.gl0rg.kick.update.InstallLaunchResult
@@ -74,6 +83,21 @@ fun Gl0rgTvApp(
     val libraryRepository = remember(appContext) {
         val database = Room.databaseBuilder(appContext, LibraryDatabase::class.java, "gl0rgtv-library.db").build()
         RoomLibraryRepository(database.libraryDao())
+    }
+    val previewEngine = remember(appContext) { Media3PreviewEngine(appContext) }
+    val previewCoordinator = remember(kickClient, previewEngine, scope) {
+        PreviewCoordinator(scope, KickPreviewSourceResolver(kickClient), previewEngine)
+    }
+    val homeFocusState = remember { HomeFocusState() }
+    val homeCategories = remember {
+        listOf(
+            HomeCategory("Just Chatting", "just-chatting", null),
+            HomeCategory("IRL", "irl", null),
+            HomeCategory("Minecraft", "minecraft", null),
+            HomeCategory("Grand Theft Auto V", "grand-theft-auto-v", null),
+            HomeCategory("Sports", "sports", null),
+            HomeCategory("Slots", "slots", null)
+        )
     }
 
     suspend fun refreshFavorites() {
@@ -227,7 +251,8 @@ fun Gl0rgTvApp(
     when (val currentRoute = route.value) {
         AppRoute.Home -> HomeScreen(
             onSearch = { route.value = AppRoute.Search },
-            onSettings = { route.value = AppRoute.Settings },
+            onOpenSettings = { route.value = AppRoute.Settings },
+            onOpenLogin = { route.value = AppRoute.Settings },
             onOpenChannel = openChannel,
             onOpenStream = { stream ->
                 route.value = AppRoute.Player(StreamResolver.resolve(stream))
@@ -235,11 +260,22 @@ fun Gl0rgTvApp(
             onBrowseCategory = { name, slug ->
                 loadCategory(name, slug)
             },
-            favorites = favoriteChannels.value,
-            liveStreams = liveStreams.value,
-            selectedCategory = selectedCategory.value,
-            categoryStreams = categoryStreams.value,
-            statusMessage = statusMessage.value
+            followed = HomeSectionState(favoriteChannels.value),
+            topStreams = HomeSectionState(liveStreams.value),
+            categoryStreams = HomeSectionState(categoryStreams.value),
+            categories = homeCategories,
+            selectedCategorySlug = selectedCategorySlug.value,
+            settingsActions = listOf(
+                SettingsAction(
+                    key = "settings",
+                    label = "Settings",
+                    icon = Icons.Default.Settings,
+                    onClick = { route.value = AppRoute.Settings }
+                )
+            ),
+            previewCoordinator = previewCoordinator,
+            previewPlayer = previewEngine.player,
+            focusState = homeFocusState
         )
         AppRoute.Search -> SearchScreen(
             onBack = { route.value = AppRoute.Home },

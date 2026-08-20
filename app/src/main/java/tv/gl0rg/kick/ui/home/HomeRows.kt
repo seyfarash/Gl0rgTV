@@ -9,12 +9,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -31,6 +34,7 @@ import tv.gl0rg.kick.ui.components.SettingsAction
 import tv.gl0rg.kick.ui.components.SettingsActionCard
 import tv.gl0rg.kick.ui.components.StreamCard
 import tv.gl0rg.kick.ui.navigation.HomeFocusState
+import tv.gl0rg.kick.ui.navigation.HomeFocusTarget
 import tv.gl0rg.kick.ui.navigation.HomeNavigationPolicy
 import tv.gl0rg.kick.ui.navigation.HomeRowKey
 import tv.gl0rg.kick.ui.preview.PreviewCoordinator
@@ -44,6 +48,7 @@ fun FollowedLiveRow(
     focusState: HomeFocusState,
     onOpenStream: (KickStream) -> Unit,
     onOpenRail: () -> Unit,
+    restoreTarget: HomeFocusTarget? = null,
     modifier: Modifier = Modifier
 ) {
     val streams = remember(channels) { channels.mapNotNull { it.stream } }
@@ -56,6 +61,7 @@ fun FollowedLiveRow(
         focusState = focusState,
         onOpenStream = onOpenStream,
         onOpenRail = onOpenRail,
+        restoreTarget = restoreTarget,
         modifier = modifier
     )
 }
@@ -67,8 +73,17 @@ fun FollowedChannelsRow(
     onOpenChannel: (String) -> Unit,
     onOpenStream: (KickStream) -> Unit,
     onOpenRail: () -> Unit,
+    restoreTarget: HomeFocusTarget? = null,
     modifier: Modifier = Modifier
 ) {
+    val requesters = remember(channels.map { it.slug }) {
+        channels.associate { it.slug to FocusRequester() }
+    }
+    LaunchedEffect(restoreTarget, channels) {
+        if (restoreTarget?.row == HomeRowKey.FOLLOWED_CHANNELS) {
+            requesters[restoreTarget.itemKey]?.let { runCatching { it.requestFocus() } }
+        }
+    }
     HomeRowContainer("Followed Channels", modifier) {
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -85,7 +100,9 @@ fun FollowedChannelsRow(
                     onFocusChanged = { focused ->
                         if (focused) focusState.record(HomeRowKey.FOLLOWED_CHANNELS, channel.slug)
                     },
-                    modifier = Modifier.openRailAtBoundary(index, onOpenRail)
+                    modifier = Modifier
+                        .focusRequester(requesters.getValue(channel.slug))
+                        .openRailAtBoundary(index, onOpenRail)
                 )
             }
         }
@@ -99,8 +116,17 @@ fun CategoriesRow(
     focusState: HomeFocusState,
     onSelect: (String, String) -> Unit,
     onOpenRail: () -> Unit,
+    restoreTarget: HomeFocusTarget? = null,
     modifier: Modifier = Modifier
 ) {
+    val requesters = remember(categories.map { it.slug }) {
+        categories.associate { it.slug to FocusRequester() }
+    }
+    LaunchedEffect(restoreTarget, categories) {
+        if (restoreTarget?.row == HomeRowKey.CATEGORIES) {
+            requesters[restoreTarget.itemKey]?.let { runCatching { it.requestFocus() } }
+        }
+    }
     HomeRowContainer("Categories", modifier) {
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -114,7 +140,9 @@ fun CategoriesRow(
                     onFocusChanged = { focused ->
                         if (focused) focusState.record(HomeRowKey.CATEGORIES, category.slug)
                     },
-                    modifier = Modifier.openRailAtBoundary(index, onOpenRail)
+                    modifier = Modifier
+                        .focusRequester(requesters.getValue(category.slug))
+                        .openRailAtBoundary(index, onOpenRail)
                 )
             }
         }
@@ -131,10 +159,19 @@ fun StreamRow(
     focusState: HomeFocusState,
     onOpenStream: (KickStream) -> Unit,
     onOpenRail: () -> Unit,
+    restoreTarget: HomeFocusTarget? = null,
     modifier: Modifier = Modifier
 ) {
     val previewState by coordinator.state.collectAsState()
     var focusedSlug by remember(rowKey) { mutableStateOf<String?>(null) }
+    val requesters = remember(streams.map { it.slug }) {
+        streams.associate { it.slug to FocusRequester() }
+    }
+    LaunchedEffect(restoreTarget, streams) {
+        if (restoreTarget?.row == rowKey) {
+            requesters[restoreTarget.itemKey]?.let { runCatching { it.requestFocus() } }
+        }
+    }
     HomeRowContainer(title, modifier) {
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -157,7 +194,9 @@ fun StreamRow(
                         }
                     },
                     onClick = { onOpenStream(stream) },
-                    modifier = Modifier.openRailAtBoundary(index, onOpenRail)
+                    modifier = Modifier
+                        .focusRequester(requesters.getValue(stream.slug))
+                        .openRailAtBoundary(index, onOpenRail)
                 )
             }
         }
@@ -169,8 +208,17 @@ fun SettingsActionsRow(
     actions: List<SettingsAction>,
     focusState: HomeFocusState,
     onOpenRail: () -> Unit,
+    restoreTarget: HomeFocusTarget? = null,
     modifier: Modifier = Modifier
 ) {
+    val requesters = remember(actions.map { it.key }) {
+        actions.associate { it.key to FocusRequester() }
+    }
+    LaunchedEffect(restoreTarget, actions) {
+        if (restoreTarget?.row == HomeRowKey.SETTINGS) {
+            requesters[restoreTarget.itemKey]?.let { runCatching { it.requestFocus() } }
+        }
+    }
     HomeRowContainer("Settings", modifier) {
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -182,7 +230,9 @@ fun SettingsActionsRow(
                     onFocusChanged = { focused ->
                         if (focused) focusState.record(HomeRowKey.SETTINGS, action.key)
                     },
-                    modifier = Modifier.openRailAtBoundary(index, onOpenRail)
+                    modifier = Modifier
+                        .focusRequester(requesters.getValue(action.key))
+                        .openRailAtBoundary(index, onOpenRail)
                 )
             }
         }

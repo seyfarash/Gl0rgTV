@@ -10,8 +10,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import org.junit.Assert.assertEquals
@@ -69,6 +71,7 @@ class TvNavigationShellTest {
             }
         }
 
+        compose.onNodeWithText("Home").assertIsFocused()
         compose.onNodeWithTag("nav-rail").assertExists().performKeyInput {
             pressKey(Key.DirectionRight)
         }

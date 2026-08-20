@@ -6,7 +6,6 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -25,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -59,7 +59,7 @@ fun TvNavigationShell(
     onRestoreFocus: (HomeFocusTarget) -> Unit,
     content: @Composable BoxScope.() -> Unit
 ) {
-    val railFocusRequester = remember { FocusRequester() }
+    val firstItemFocusRequester = remember { FocusRequester() }
 
     Box(Modifier.fillMaxSize()) {
         content()
@@ -76,7 +76,6 @@ fun TvNavigationShell(
                     .width(260.dp)
                     .background(Color(0xF7060807))
                     .padding(horizontal = 20.dp, vertical = 42.dp)
-                    .focusRequester(railFocusRequester)
                     .onPreviewKeyEvent { event ->
                         if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionRight) {
                             onRailOpenChange(false)
@@ -85,19 +84,28 @@ fun TvNavigationShell(
                         } else {
                             false
                         }
-                    }
-                    .focusable(),
+                    },
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                destinations.forEach { destination ->
-                    TvNavigationItem(destination)
+                destinations.forEachIndexed { index, destination ->
+                    TvNavigationItem(
+                        destination = destination,
+                        modifier = if (index == 0) {
+                            Modifier.focusRequester(firstItemFocusRequester)
+                        } else {
+                            Modifier
+                        }
+                    )
                 }
             }
         }
     }
 
     LaunchedEffect(railOpen) {
-        if (railOpen) runCatching { railFocusRequester.requestFocus() }
+        if (railOpen) {
+            withFrameNanos { }
+            runCatching { firstItemFocusRequester.requestFocus() }
+        }
     }
 
     BackHandler(enabled = railOpen) {
@@ -106,11 +114,14 @@ fun TvNavigationShell(
 }
 
 @Composable
-private fun TvNavigationItem(destination: TvNavDestination) {
+private fun TvNavigationItem(
+    destination: TvNavDestination,
+    modifier: Modifier = Modifier
+) {
     var focused by remember { mutableStateOf(false) }
     val colors = Gl0rg.colors
     Row(
-        modifier = Modifier
+        modifier = modifier
             .width(220.dp)
             .background(
                 color = when {
